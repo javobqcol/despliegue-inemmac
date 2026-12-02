@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Módulo 03: payload_vigia (monitor /api/policy seguro, política protegida root:root, USB polkit, bloqueo tablero, timer 5s con backoff)
+# Módulo 03: payload_vigia (política obtenida por el helper root, USB polkit, bloqueo tablero, timer 5s con backoff)
 
 payload_vigia() {
 cat << 'EOF_VIGIA'
 set -e
 EQUIPO=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
 echo "[$EQUIPO] Instalando monitor y políticas en tiempo real (aula-vigia)..."
-pacman -Sy --noconfirm --needed spectacle imagemagick curl tk >/dev/null
+pacman -S --noconfirm --needed spectacle imagemagick curl tk >/dev/null
 
 mkdir -p /etc/xdg /etc/polkit-1/rules.d /etc/opt/chrome/policies/managed /etc/aula-vigia
-chmod -R 755 /etc/opt/chrome
+find /etc/opt/chrome -type d -exec chmod 755 {} +
 chmod 0750 /etc/aula-vigia
+[ -f /etc/aula-vigia/token ] && chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token
 
-cat << 'EOF_VIGIA_CONF' > /etc/aula-vigia/vigia.conf
-VIGIA_URL="http://192.168.0.10:8765"
+cat << EOF_VIGIA_CONF > /etc/aula-vigia/vigia.conf
+VIGIA_URL="${SERVER_URL:-http://192.168.0.10:8765}"
 # Opcional: si configuras TLS en el servidor, cambia a https://dc01.samdom.inemmac.edu:8765
 # y coloca el certificado raíz en /etc/aula-vigia/ca.pem
 VIGIA_CA="/etc/aula-vigia/ca.pem"
@@ -62,21 +63,92 @@ cat << 'EOF_VIGIA_SYNC' > /usr/local/bin/aula-vigia-sync.py
 #!/usr/bin/env python3
 """
 Helper privilegiado (invocado vía sudo -n desde aula-vigia.sh):
-1. Guarda la política recibida en /run/aula-vigia/policy_<uid>.json con permisos 0640 (root:root)
-   para que el estudiante no pueda alterarla ni saltarse bloqueos de konsole/USB.
-2. Actualiza /etc/opt/chrome/policies/managed/aula-policy.json de forma atómica.
+1. Consulta directamente al servidor Vigía la política del host (evitando
+   confiar en JSON enviado por stdin desde un usuario sin privilegios).
+2. Guarda /run/aula-vigia/policy_<uid>.json con permisos 0640 (root:root).
+3. Actualiza /etc/opt/chrome/policies/managed/aula-policy.json de forma atómica.
+4. Imprime la política JSON en stdout para que aula-vigia.sh aplique acciones de sesión.
 """
 import json
 import os
+import re
+import socket
+import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+import ssl
 
 RUN_DIR = Path("/run/aula-vigia")
 CHROME_POLICY = Path("/etc/opt/chrome/policies/managed/aula-policy.json")
+CONF_FILE = Path("/etc/aula-vigia/vigia.conf")
+
+
+def load_vigia_config() -> dict:
+    cfg = {
+        "VIGIA_URL": "http://192.168.0.10:8765",
+        "VIGIA_CA": "/etc/aula-vigia/ca.pem",
+        "VIGIA_TOKEN_FILE": "/etc/aula-vigia/token",
+    }
+    if CONF_FILE.is_file():
+        for line in CONF_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k == "VIGIA_URL" and v.startswith("${SERVER_URL:-") and v.endswith("}"):
+                v = v[len("${SERVER_URL:-"):-1].strip('"').strip("'")
+            if k in cfg and v:
+                cfg[k] = v
+    return cfg
+
+
+def fetch_policy_from_server(cfg: dict, host: str, user: str) -> dict:
+    # Intento rápido con curl para respetar exactamente el entorno de red del host
+    qs = urlencode({"host": host, "user": user})
+    url = f"{cfg['VIGIA_URL'].rstrip('/')}/api/policy?{qs}"
+    cmd = ["curl", "-fsS", "--max-time", "3"]
+    ca_path = cfg["VIGIA_CA"]
+    if ca_path and Path(ca_path).is_file():
+        cmd.extend(["--cacert", ca_path])
+    tok_file = cfg["VIGIA_TOKEN_FILE"]
+    if tok_file and Path(tok_file).is_file():
+        token = Path(tok_file).read_text(encoding="utf-8").strip()
+        if token:
+            cmd.extend(["-H", f"X-Aula-Token: {token}"])
+    cmd.append(url)
+
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
+    if res.returncode == 0 and res.stdout.strip():
+        parsed = json.loads(res.stdout)
+        if isinstance(parsed, dict):
+            return parsed
+
+    # Respaldo con urllib si curl no devolvió datos
+    ctx = None
+    if url.startswith("https://"):
+        if ca_path and Path(ca_path).is_file():
+            ctx = ssl.create_default_context(cafile=ca_path)
+        else:
+            ctx = ssl._create_unverified_context()
+    headers = {}
+    if tok_file and Path(tok_file).is_file():
+        token = Path(tok_file).read_text(encoding="utf-8").strip()
+        if token:
+            headers["X-Aula-Token"] = token
+    req = Request(url, headers=headers)
+    with urlopen(req, timeout=3, context=ctx) as resp:
+        parsed = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(parsed, dict):
+            raise ValueError("Respuesta JSON no es un objeto")
+        return parsed
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         return 2
     try:
         uid = int(sys.argv[1])
@@ -85,11 +157,15 @@ def main() -> int:
     if uid < 10000:
         return 0
 
-    raw = sys.stdin.read()
-    if not raw.strip():
-        return 1
-    data = json.loads(raw)
-    if not isinstance(data, dict):
+    raw_user = sys.argv[2] if len(sys.argv) == 3 else "desconocido"
+    user = raw_user if re.match(r"^[A-Za-z0-9_.-]+$", raw_user) else "desconocido"
+    host = socket.gethostname().split(".")[0].upper()
+
+    cfg = load_vigia_config()
+    try:
+        data = fetch_policy_from_server(cfg, host, user)
+    except Exception as exc:
+        print(f"ERROR aula-vigia-sync: {exc}", file=sys.stderr)
         return 1
 
     RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
@@ -129,6 +205,8 @@ def main() -> int:
     os.chown(tmp_chrome, 0, 0)
     os.chmod(tmp_chrome, 0o644)
     os.replace(tmp_chrome, CHROME_POLICY)
+
+    sys.stdout.write(json.dumps(data))
     return 0
 
 
@@ -186,7 +264,7 @@ CUR_UID=$(id -u)
 CUR_USER=$(id -un 2>/dev/null || echo "${USER:-unknown}")
 [ "$CUR_UID" -lt 10000 ] && exit 0
 
-VIGIA_URL="http://192.168.0.10:8765"
+VIGIA_URL="${SERVER_URL:-http://192.168.0.10:8765}"
 VIGIA_CA="/etc/aula-vigia/ca.pem"
 VIGIA_TOKEN_FILE="/etc/aula-vigia/token"
 SCREEN_INTERVAL=12
@@ -229,25 +307,13 @@ fi
 [ -z "${DISPLAY:-}" ] && export DISPLAY=":1"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 
-CURL_OPTS=(-fsS --max-time 3)
-[ -r "$VIGIA_CA" ] && CURL_OPTS+=(--cacert "$VIGIA_CA")
-if [ -r "$VIGIA_TOKEN_FILE" ]; then
-    TOKEN_VAL=$(tr -d '[:space:]' < "$VIGIA_TOKEN_FILE" 2>/dev/null || true)
-    [ -n "$TOKEN_VAL" ] && CURL_OPTS+=(-H "X-Aula-Token: $TOKEN_VAL")
-fi
-
-HOST=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
-RESP=$(curl "${CURL_OPTS[@]}" "${VIGIA_URL}/api/policy?host=${HOST}" 2>/dev/null || true)
+RESP=$(sudo -n /usr/local/bin/aula-vigia-sync.py "$CUR_UID" "$CUR_USER" 2>/dev/null || true)
 
 if [ -z "$RESP" ]; then
     printf '%s' "$((NOW + BACKOFF_SEC))" > "$BACKOFF_UNTIL_FILE"
     exit 0
 fi
 rm -f "$BACKOFF_UNTIL_FILE"
-
-if ! printf '%s' "$RESP" | sudo -n /usr/local/bin/aula-vigia-sync.py "$CUR_UID" 2>/dev/null; then
-    logger -t aula-vigia "ERROR sincronizando política protegida para UID=$CUR_UID"
-fi
 
 MODE_VAL=$(printf '%s' "$RESP" | python3 -c 'import sys, json; print(json.load(sys.stdin).get("mode","normal"))' 2>/dev/null || echo "normal")
 ATTN_LOCK="0"
@@ -361,7 +427,15 @@ fi
 [ -s "$TMP" ] || { rm -f "$TMP"; exit 0; }
 magick "$TMP" -resize 800x -quality 70 "$TMP" >/dev/null 2>&1 || { rm -f "$TMP"; exit 0; }
 
-curl "${CURL_OPTS[@]}" --max-time 4 -X POST \
+CURL_OPTS=(-fsS --max-time 4)
+[ -r "$VIGIA_CA" ] && CURL_OPTS+=(--cacert "$VIGIA_CA")
+if [ -r "$VIGIA_TOKEN_FILE" ]; then
+    TOKEN_VAL=$(tr -d '[:space:]' < "$VIGIA_TOKEN_FILE" 2>/dev/null || true)
+    [ -n "$TOKEN_VAL" ] && CURL_OPTS+=(-H "X-Aula-Token: $TOKEN_VAL")
+fi
+
+HOST=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
+curl "${CURL_OPTS[@]}" -X POST \
     --data-binary "@$TMP" \
     -H "Content-Type: image/jpeg" \
     "${VIGIA_URL}/api/upload?host=${HOST}&user=${CUR_USER}" >/dev/null 2>&1 || true
@@ -407,7 +481,6 @@ for u_dir in /run/user/*; do
     if [[ "$uid" =~ ^[0-9]+$ ]] && [ "$uid" -ge 10000 ]; then
         gid=$(id -g "$uid" 2>/dev/null || echo "$uid")
         uname_u=$(id -nu "$uid" 2>/dev/null || echo "$uid")
-        pkill -u "$uid" -f "ATENCIÓN AL TABLERO" >/dev/null 2>&1 || true
         rm -f "/tmp/vigia_attention_${uid}.pid" "/tmp/aula_sig_${uid}" "/tmp/vigia_backoff_${uid}.ts"
         setpriv --reuid="$uid" --regid="$gid" --clear-groups env \
             USER="$uname_u" LOGNAME="$uname_u" HOME="/home/$uname_u" XDG_RUNTIME_DIR="$u_dir" \

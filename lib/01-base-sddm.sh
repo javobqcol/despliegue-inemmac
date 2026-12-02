@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Módulo 01: payload_base (teclado latam, SDDM Wayland, tema inemmac, wallpaper)
+# Módulo 01: payload_base (teclado latam, SDDM Wayland, tema inemmac, wallpaper timer con backoff)
 
 payload_base() {
 cat << 'BASESCRIPT'
@@ -13,7 +13,7 @@ localectl set-keymap la-latin1 2>/dev/null || true
 localectl set-x11-keymap latam 2>/dev/null || true
 localectl set-locale LANG=es_CO.UTF-8 2>/dev/null || true
 
-pacman -Sy --noconfirm --needed sddm sddm-kcm >/dev/null
+pacman -S --noconfirm --needed sddm sddm-kcm >/dev/null
 
 THEME_DIR="/usr/share/sddm/themes/inemmac"
 BG_DIR="/usr/local/share/backgrounds"
@@ -22,136 +22,429 @@ mkdir -p "$THEME_DIR" "$BG_DIR" /etc/sddm.conf.d
 if [ -f /tmp/sddm-login.jpg ]; then
     install -m 644 /tmp/sddm-login.jpg "$BG_DIR/sddm-login.jpg"
     rm -f /tmp/sddm-login.jpg
-else
-    echo "[$EQ_NAME] Advertencia: no se encontró /tmp/sddm-login.jpg" >&2
+elif [ ! -f "$BG_DIR/sddm-login.jpg" ]; then
+    echo "[$EQ_NAME] AVISO: no se encontró /tmp/sddm-login.jpg" >&2
 fi
 
 cat << 'EOF_META' > "$THEME_DIR/metadata.desktop"
 [SddmGreeterTheme]
-Name=INEMMAC
-Description=Tema institucional INEM Miguel Antonio Caro
-Author=Ing. Jaime Velez
-License=GPL
-Type=sddm-theme
+Name=INEMMAC Aula
+Description=Tema institucional en español para laboratorio INEM MAC
 Version=1.0
+Type=sddm-theme
 MainScript=Main.qml
 ConfigFile=theme.conf
-Screenshot=sddm-login.jpg
+TranslationsDirectory=translations
+Theme-Id=inemmac
+Theme-API=2.0
+QtVersion=6
 EOF_META
 
-cat << 'EOF_CONF' > "$THEME_DIR/theme.conf"
+cat << 'EOF_TCONF' > "$THEME_DIR/theme.conf"
 [General]
 background=/usr/local/share/backgrounds/sddm-login.jpg
 type=image
-EOF_CONF
+EOF_TCONF
 
 cat << 'EOF_QML' > "$THEME_DIR/Main.qml"
-import QtQuick 2.15
-import QtQuick.Controls 2.15
+import QtQuick
+import QtQuick.Controls as Controls
 import SddmComponents 2.0
 
 Rectangle {
+    id: root
     width: 1920
     height: 1080
-    color: "#0d1117"
+    color: "#0b1120"
+
+    property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
+    property string stationName: (typeof sddm !== "undefined" && sddm.hostName) ? sddm.hostName : ""
 
     Image {
+        id: bgImage
         anchors.fill: parent
-        source: config.background
+        source: (typeof config !== "undefined" && config.background) ? "file://" + config.background : ""
         fillMode: Image.PreserveAspectCrop
+        smooth: true
     }
 
     Rectangle {
+        anchors.fill: parent
+        color: "#55060b16"
+    }
+
+    Column {
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 32
+        spacing: 4
+
+        Text {
+            id: clockText
+            anchors.right: parent.right
+            color: "#e2e8f0"
+            font.pixelSize: 28
+            font.bold: true
+            text: Qt.formatDateTime(new Date(), "hh:mm ap")
+            Timer {
+                interval: 1000
+                running: true
+                repeat: true
+                onTriggered: clockText.text = Qt.formatDateTime(new Date(), "hh:mm ap")
+            }
+        }
+
+        Text {
+            id: hostText
+            anchors.right: parent.right
+            visible: root.stationName.length > 0
+            text: root.stationName
+            color: "#38bdf8"
+            font.pixelSize: 15
+            font.bold: true
+        }
+    }
+
+    Rectangle {
+        id: loginBox
+        width: 400
+        height: 350
         anchors.centerIn: parent
-        width: 380
-        height: 280
-        radius: 14
-        color: "#cc0d1117"
-        border.color: "#30363d"
+        radius: 16
+        color: "#d9111827"
+        border.color: "#38bdf8"
         border.width: 1
 
         Column {
+            width: parent.width - 56
             anchors.centerIn: parent
-            spacing: 14
-            width: 310
+            spacing: 12
 
             Text {
                 text: "INEM Miguel Antonio Caro"
-                color: "#f0f6fc"
+                color: "#38bdf8"
                 font.pixelSize: 18
                 font.bold: true
-                anchors.horizontalCenter: parent.horizontalCenter
-            }
-
-            TextField {
-                id: userInput
-                width: parent.width
-                placeholderText: "Usuario (ej. estudiante)"
-                text: userModel.lastUser
-                color: "#f0f6fc"
-                background: Rectangle {
-                    color: "#161b22"
-                    radius: 6
-                    border.color: "#30363d"
-                }
-                Keys.onReturnPressed: passInput.forceActiveFocus()
-            }
-
-            TextField {
-                id: passInput
-                width: parent.width
-                placeholderText: "Contraseña"
-                echoMode: TextInput.Password
-                color: "#f0f6fc"
-                background: Rectangle {
-                    color: "#161b22"
-                    radius: 6
-                    border.color: "#30363d"
-                }
-                Keys.onReturnPressed: sddm.login(userInput.text, passInput.text, sessionIndex)
-            }
-
-            Button {
-                text: "Iniciar sesión"
-                width: parent.width
-                onClicked: sddm.login(userInput.text, passInput.text, sessionIndex)
             }
 
             Text {
-                id: errorMsg
-                text: ""
-                color: "#f85149"
-                font.pixelSize: 12
-                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Laboratorio de Tecnología e Informática"
+                color: "#94a3b8"
+                font.pixelSize: 13
             }
+
+            Item { width: 1; height: 4 }
+
+            Controls.TextField {
+                id: userField
+                width: parent.width
+                height: 42
+                placeholderText: "Usuario (ej. jvelez)"
+                color: "#f8fafc"
+                placeholderTextColor: "#64748b"
+                font.pixelSize: 14
+                focus: true
+                background: Rectangle {
+                    radius: 8
+                    color: "#1e293b"
+                    border.color: userField.activeFocus ? "#38bdf8" : "#334155"
+                    border.width: 1
+                }
+                KeyNavigation.tab: passField
+                Keys.onReturnPressed: passField.forceActiveFocus()
+                Keys.onEnterPressed: passField.forceActiveFocus()
+            }
+
+            Controls.TextField {
+                id: passField
+                width: parent.width
+                height: 42
+                placeholderText: "Contraseña"
+                echoMode: TextInput.Password
+                color: "#f8fafc"
+                placeholderTextColor: "#64748b"
+                font.pixelSize: 14
+                background: Rectangle {
+                    radius: 8
+                    color: "#1e293b"
+                    border.color: passField.activeFocus ? "#38bdf8" : "#334155"
+                    border.width: 1
+                }
+                KeyNavigation.tab: loginBtn
+                Keys.onReturnPressed: sddm.login(userField.text.trim(), passField.text, root.sessionIndex)
+                Keys.onEnterPressed: sddm.login(userField.text.trim(), passField.text, root.sessionIndex)
+            }
+
+            Text {
+                id: statusMsg
+                width: parent.width
+                text: ""
+                color: "#f87171"
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+
+            Controls.Button {
+                id: loginBtn
+                width: parent.width
+                height: 42
+                text: "Iniciar sesión"
+                contentItem: Text {
+                    text: loginBtn.text
+                    color: "#0f172a"
+                    font.pixelSize: 14
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: 8
+                    color: loginBtn.pressed ? "#0284c7" : (loginBtn.hovered ? "#7dd3fc" : "#38bdf8")
+                }
+                onClicked: sddm.login(userField.text.trim(), passField.text, root.sessionIndex)
+            }
+        }
+    }
+
+    Row {
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.margins: 28
+        spacing: 10
+
+        Controls.Button {
+            id: rebootBtn
+            height: 36
+            padding: 14
+            text: "Reiniciar"
+            visible: (typeof sddm !== "undefined") ? sddm.canReboot : true
+            contentItem: Text {
+                text: rebootBtn.text
+                color: rebootBtn.hovered ? "#38bdf8" : "#e2e8f0"
+                font.pixelSize: 13
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                radius: 8
+                color: rebootBtn.pressed ? "#1e293b" : "#d9111827"
+                border.color: rebootBtn.hovered ? "#38bdf8" : "#334155"
+                border.width: 1
+            }
+            onClicked: sddm.reboot()
+        }
+
+        Controls.Button {
+            id: poweroffBtn
+            height: 36
+            padding: 14
+            text: "Apagar"
+            visible: (typeof sddm !== "undefined") ? sddm.canPowerOff : true
+            contentItem: Text {
+                text: poweroffBtn.text
+                color: poweroffBtn.hovered ? "#f87171" : "#e2e8f0"
+                font.pixelSize: 13
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                radius: 8
+                color: poweroffBtn.pressed ? "#1e293b" : "#d9111827"
+                border.color: poweroffBtn.hovered ? "#f87171" : "#334155"
+                border.width: 1
+            }
+            onClicked: sddm.powerOff()
         }
     }
 
     Connections {
         target: sddm
         function onLoginFailed() {
-            errorMsg.text = "Usuario o contraseña incorrectos"
-            passInput.text = ""
+            statusMsg.text = "Usuario o contraseña incorrectos"
+            passField.text = ""
+            passField.forceActiveFocus()
         }
     }
 
-    Component.onCompleted: {
-        if (userInput.text === "") userInput.forceActiveFocus()
-        else passInput.forceActiveFocus()
-    }
+    Component.onCompleted: userField.forceActiveFocus()
 }
 EOF_QML
 
-cat << 'EOF_SDDM' > /etc/sddm.conf.d/10-inemmac.conf
+rm -f /etc/sddm.conf.d/20-theme-maldives.conf /etc/sddm.conf.d/10-inemmac.conf
+cat << 'EOF_CONF' > /etc/sddm.conf.d/10-aula-login.conf
+[General]
+DisplayServer=wayland
+
+[Wayland]
+CompositorCommand=env XKB_DEFAULT_LAYOUT=latam LANG=es_CO.UTF-8 kwin_wayland --drm --no-lockscreen
+
 [Theme]
 Current=inemmac
 
-[General]
-DisplayServer=wayland
-InputMethod=
-EOF_SDDM
+[Users]
+RememberLastUser=false
+RememberLastSession=true
+EOF_CONF
 
-systemctl enable sddm >/dev/null 2>&1 || true
-echo "[$EQ_NAME] ✔ Configuración base y SDDM (tema inemmac) aplicados."
+systemctl disable plasmalogin.service plasma-login-manager.service gdm.service lightdm.service 2>/dev/null || true
+systemctl enable --force sddm.service
+
+if [ -f "$BG_DIR/sddm-login.jpg" ]; then
+    cp -f "$BG_DIR/sddm-login.jpg" "$BG_DIR/.sddm-login-default.jpg"
+    chmod 644 "$BG_DIR/.sddm-login-default.jpg"
+fi
+
+cat << 'EOF_SYNC_SH' > /usr/local/bin/aula-sddm-wallpaper.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+DC_FQDN="dc01.samdom.inemmac.edu"
+REALM="SAMDOM.INEMMAC.EDU"
+SHARE_WP="//${DC_FQDN}/wallpaper"
+SHARE_SYSVOL="//${DC_FQDN}/sysvol"
+
+BG_DEST="/usr/local/share/backgrounds/sddm-login.jpg"
+BG_DEFAULT="/usr/local/share/backgrounds/.sddm-login-default.jpg"
+MNT_WP="/run/aula-wallpaper-mnt"
+MNT_SYS="/run/aula-sysvol-mnt"
+TMP_FILE="/tmp/aula-sddm-wp.img"
+BACKOFF_FILE="/run/aula-wallpaper-backoff.ts"
+BACKOFF_SEC=1800
+
+HOST_SHORT=$(uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
+[ -n "$HOST_SHORT" ] || exit 1
+
+NOW=$(date +%s)
+BACKOFF_UNTIL=$(cat "$BACKOFF_FILE" 2>/dev/null || echo 0)
+if [ "$NOW" -lt "$BACKOFF_UNTIL" ]; then
+    exit 0
+fi
+
+[ -f "$BG_DEST" ] && [ ! -f "$BG_DEFAULT" ] && cp -f "$BG_DEST" "$BG_DEFAULT" && chmod 644 "$BG_DEFAULT"
+
+export KRB5CCNAME=/tmp/krb5cc_0
+timeout 10 kinit -k "${HOST_SHORT}\$@${REALM}" 2>/dev/null || true
+
+mkdir -p "$MNT_WP" "$MNT_SYS"
+cleanup() {
+    umount "$MNT_WP" 2>/dev/null || true
+    umount "$MNT_SYS" 2>/dev/null || true
+    rm -f "$TMP_FILE" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+ENABLED="true"
+REL_PATH="sddm-login.jpg"
+DC_REACHABLE=0
+
+for _try in 1 2 3; do
+    if mountpoint -q "$MNT_SYS" || timeout 15 mount -t cifs "$SHARE_SYSVOL" "$MNT_SYS" -o ro,sec=krb5,vers=3.0 2>/dev/null; then
+        DC_REACHABLE=1
+        break
+    fi
+    timeout 10 kinit -k "${HOST_SHORT}\$@${REALM}" 2>/dev/null || true
+    sleep 2
+done
+
+if [ "$DC_REACHABLE" -eq 0 ]; then
+    printf '%s' "$((NOW + BACKOFF_SEC))" > "$BACKOFF_FILE"
+    exit 0
+fi
+rm -f "$BACKOFF_FILE"
+
+if mountpoint -q "$MNT_SYS"; then
+    POL_FILE="${MNT_SYS}/samdom.inemmac.edu/linux-policies/policies/01-optimizacion-hardware.json"
+    if [ -r "$POL_FILE" ]; then
+        eval "$(python3 - "$POL_FILE" << 'PYPOL' 2>/dev/null || true
+import json, shlex, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    r = d.get("rules") or {}
+    en = r.get("sddm_login_wallpaper", True)
+    wp = r.get("sddm_login_wallpaper_path") or "sddm-login.jpg"
+    print("ENABLED=" + ("true" if en is not False else "false"))
+    print("REL_PATH=" + shlex.quote(str(wp).lstrip("/")))
+except Exception:
+    pass
+PYPOL
+)"
+    fi
+fi
+
+if [ "$ENABLED" != "true" ]; then
+    if [ -f "$BG_DEFAULT" ]; then
+        cp -f "$BG_DEFAULT" "$BG_DEST"
+        chmod 644 "$BG_DEST"
+    fi
+    exit 0
+fi
+
+WP_MOUNTED=0
+for _try in 1 2 3; do
+    if mountpoint -q "$MNT_WP" || timeout 15 mount -t cifs "$SHARE_WP" "$MNT_WP" -o ro,sec=krb5,vers=3.0 2>/dev/null; then
+        WP_MOUNTED=1
+        break
+    fi
+    timeout 10 kinit -k "${HOST_SHORT}\$@${REALM}" 2>/dev/null || true
+    sleep 2
+done
+
+has_active_domain_session() {
+    for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}' || true); do
+        active=$(loginctl show-session "$sid" -p Active --value 2>/dev/null || echo "no")
+        uid=$(loginctl show-session "$sid" -p User --value 2>/dev/null || echo 0)
+        if [ "$active" = "yes" ] && [ "$uid" -ge 10000 ] 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ "$WP_MOUNTED" -eq 1 ] && [ -f "${MNT_WP}/${REL_PATH}" ]; then
+    cp -f "${MNT_WP}/${REL_PATH}" "$TMP_FILE"
+    if [ -s "$TMP_FILE" ]; then
+        NEW_HASH=$(sha256sum "$TMP_FILE" | awk '{print $1}')
+        OLD_HASH=$( [ -f "$BG_DEST" ] && sha256sum "$BG_DEST" | awk '{print $1}' || echo "" )
+        if [ -n "$NEW_HASH" ] && [ "$NEW_HASH" != "$OLD_HASH" ]; then
+            cp -f "$TMP_FILE" "$BG_DEST"
+            chmod 644 "$BG_DEST"
+            if ! has_active_domain_session; then
+                systemctl restart sddm.service 2>/dev/null || true
+            fi
+        fi
+    fi
+fi
+EOF_SYNC_SH
+chmod 755 /usr/local/bin/aula-sddm-wallpaper.sh
+
+cat << 'EOF_WP_SVC' > /etc/systemd/system/aula-sddm-wallpaper.service
+[Unit]
+Description=Sincroniza fondo de login SDDM desde recurso Samba wallpaper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aula-sddm-wallpaper.sh
+EOF_WP_SVC
+
+cat << 'EOF_WP_TMR' > /etc/systemd/system/aula-sddm-wallpaper.timer
+[Unit]
+Description=Ejecuta periódicamente la sincronización del fondo de login SDDM
+
+[Timer]
+OnBootSec=25s
+OnUnitActiveSec=5m
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
+EOF_WP_TMR
+
+systemctl daemon-reload
+systemctl enable --now aula-sddm-wallpaper.timer
+echo "[$EQ_NAME] ✔ SDDM Wayland, teclado latam y tema INEMMAC desplegados."
 BASESCRIPT
 }

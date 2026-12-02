@@ -1,71 +1,51 @@
 #!/usr/bin/env bash
-# Módulo 00: Configuración, menú de selección (OBJETIVOS / ACCIONES) y captura de clave común
+# Módulo 00: configuración global, validación de entorno y selección interactiva
 
-CONFIG_FILE="${SCRIPT_DIR}/aula.conf"
-if [ -f "$CONFIG_FILE" ]; then
-    # shellcheck source=/dev/null
-    source "$CONFIG_FILE"
-fi
+SERVER_URL="${SERVER_URL:-http://192.168.0.10:8765}"
+AGENTE_VER="${AGENTE_VER:-2.4-gpo}"
+[ -r "${SCRIPT_DIR:-.}/aula.conf" ] && source "${SCRIPT_DIR:-.}/aula.conf"
+export SERVER_URL AGENTE_VER
 
-SERVER_IP="${SERVER_IP:-192.168.0.10}"
-USUARIO="${USUARIO:-estudiante}"
-EQUIPOS_TOTAL="${EQUIPOS_TOTAL:-25}"
+check_deps() {
+    local faltan=()
+    for cmd in ssh scp whiptail; do
+        command -v "$cmd" >/dev/null 2>&1 || faltan+=("$cmd")
+    done
+    if [ ${#faltan[@]} -gt 0 ]; then
+        echo "ERROR: faltan comandos requeridos en el equipo de control: ${faltan[*]}" >&2
+        return 1
+    fi
+}
 
-if ! command -v gum >/dev/null 2>&1; then
-    echo "Instalando gum..."
-    sudo pacman -S --noconfirm gum
-fi
+elegir_tareas() {
+    local seleccion
+    seleccion=$(whiptail --title "CONSOLA DE ADMINISTRACIÓN DEL LABORATORIO (INEM MAC)" \
+        --checklist "Usa ↑/↓ para moverte • Espacio o x para marcar • Enter para confirmar" \
+        20 78 7 \
+        "1." "Aplicar configuración base del laboratorio" OFF \
+        "2." "Aplicar políticas KDE (GPO) a usuarios de dominio" OFF \
+        "3." "Instalar monitor de pantallas en vivo (Aula Vigía)" OFF \
+        "7." "Sincronizar GPO AD e inventario (Cockpit)" OFF \
+        "4." "Actualizar paquetes del sistema (pacman -Syu)" OFF \
+        "5." "Reiniciar equipos seleccionados" OFF \
+        3>&1 1>&2 2>&3) || return 1
 
-gum style \
-    --border rounded \
-    --margin "1 2" \
-    --padding "1 3" \
-    --border-foreground 212 \
-    "CONSOLA DE ADMINISTRACIÓN DEL LABORATORIO (INEM MAC)" \
-    "Usa ↑/↓ para moverte • Espacio o x para marcar • Enter para confirmar"
+    printf '%s\n' "$seleccion" | tr -d '"' | tr ' ' '\n' | sed '/^$/d'
+}
 
-ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
-    "1. Aplicar configuración base del laboratorio" \
-    "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
-    "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
-    "7. Sincronizar GPO AD e inventario (Cockpit)" \
-    "4. Actualizar paquetes del sistema (pacman -Syu)" \
-    "5. Reiniciar equipos seleccionados" \
-    "6. Apagar equipos seleccionados")
+elegir_hosts() {
+    local -a items=()
+    local h
+    for h in "${HOSTS[@]}"; do
+        items+=("$h" "Nodo del laboratorio" OFF)
+    done
 
-if [ -z "$ACCIONES" ]; then
-    gum style --foreground 196 "No seleccionaste ninguna tarea. Saliendo."
-    return 1 2>/dev/null || exit 1
-fi
+    local seleccion
+    seleccion=$(whiptail --title "SELECCIÓN DE EQUIPOS DESTINO" \
+        --checklist "Elige uno o más equipos del laboratorio" \
+        22 72 12 \
+        "${items[@]}" \
+        3>&1 1>&2 2>&3) || return 1
 
-LISTA_EQUIPOS=()
-for i in $(seq -w 1 "$EQUIPOS_TOTAL"); do
-    LISTA_EQUIPOS+=("ARCH-$i")
-done
-
-OBJETIVOS_RAW=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
-    "TODOS (ARCH-01 a ARCH-${EQUIPOS_TOTAL})" \
-    "${LISTA_EQUIPOS[@]}")
-
-if [ -z "$OBJETIVOS_RAW" ]; then
-    gum style --foreground 196 "No seleccionaste ningún equipo. Saliendo."
-    return 1 2>/dev/null || exit 1
-fi
-
-if grep -q "^TODOS " <<< "$OBJETIVOS_RAW"; then
-    OBJETIVOS=("${LISTA_EQUIPOS[@]}")
-else
-    mapfile -t OBJETIVOS <<< "$OBJETIVOS_RAW"
-fi
-
-RESUMEN_TAREAS=$(sed 's/^/ /' <<< "$ACCIONES")
-gum style --border normal --padding "0 2" --border-foreground 63 \
-    "Tareas elegidas:" \
-    "$RESUMEN_TAREAS" \
-    "" \
-    "Equipos destino (${#OBJETIVOS[@]}): ${OBJETIVOS[*]}"
-
-if ! gum confirm "¿Confirmas ejecutar estas tareas en los equipos seleccionados?"; then
-    gum style --foreground 214 "Operación cancelada."
-    return 1 2>/dev/null || exit 1
-fi
+    printf '%s\n' "$seleccion" | tr -d '"' | tr ' ' '\n' | sed '/^$/d'
+}

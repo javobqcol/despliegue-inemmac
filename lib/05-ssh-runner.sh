@@ -1,94 +1,69 @@
 #!/usr/bin/env bash
-# Módulo 05: Construcción de SCRIPT_FINAL, envío SCP, ejecución SSH (en RAM / sin fugas) y resumen final
+# Módulo 05: ejecución remota por SSH/SCP con salida en vivo, sudo -S y keep-alive
 
-FILES_DIR="${SCRIPT_DIR}/files"
+_aula_run_auth_cmd() {
+    local pass="$1"
+    shift
+    if command -v sshpass >/dev/null 2>&1; then
+        SSHPASS="$pass" sshpass -e "$@"
+        return $?
+    fi
+    "$@"
+}
 
-printf "Contraseña de '%s' (una sola vez): " "$USUARIO"
-IFS= read -rs CLAVE_COMUN
-echo ""
-if [ -z "$CLAVE_COMUN" ]; then
-    echo "Contraseña vacía. Cancelado."
-    return 1 2>/dev/null || exit 1
-fi
-export CLAVE_COMUN
+run_on_host() {
+    local host="$1"
+    local tarea_script="$2"
+    local sudo_pass="$3"
+    local acciones="$4"
+    local files_dir="${5:-${SCRIPT_DIR:-.}/files}"
 
-TMP_BASE="/dev/shm"
-[ -d "$TMP_BASE" ] && [ -w "$TMP_BASE" ] || TMP_BASE="/tmp"
-
-SCRIPT_FINAL=$(mktemp "${TMP_BASE}/aula_script.XXXXXX")
-ASKPASS_BIN=$(mktemp "${TMP_BASE}/aula_askpass.XXXXXX")
-cat << 'EOF_ASK' > "$ASKPASS_BIN"
-#!/usr/bin/env bash
-printf '%s\n' "$CLAVE_COMUN"
-EOF_ASK
-chmod 700 "$ASKPASS_BIN" "$SCRIPT_FINAL"
-trap 'rm -f "$SCRIPT_FINAL" "$ASKPASS_BIN"; unset CLAVE_COMUN' EXIT INT TERM
-
-while IFS= read -r linea; do
-    case "$linea" in
-        1.*) payload_base >> "$SCRIPT_FINAL" ;;
-        2.*) payload_gpo >> "$SCRIPT_FINAL" ;;
-        3.*) payload_vigia >> "$SCRIPT_FINAL" ;;
-        7.*) payload_gpo_ad >> "$SCRIPT_FINAL" ;;
-        4.*) echo 'echo "Actualizando sistema..."; pacman -Sy --noconfirm --needed archlinux-keyring && pacman -Su --noconfirm' >> "$SCRIPT_FINAL" ;;
-        5.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL" ;;
-        6.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL" ;;
-    esac
-done <<< "$ACCIONES"
-
-EXITOSOS=()
-FALLIDOS=()
-
-for EQ in "${OBJETIVOS[@]}"; do
-    if getent hosts "$EQ" >/dev/null 2>&1; then
-        HOST="$EQ"
-    else
-        HOST="$(echo "$EQ" | tr '[:upper:]' '[:lower:]').local"
+    local -a archivos_scp=()
+    if grep -q "^1\." <<< "$acciones" && [ -f "${files_dir}/sddm-login.jpg" ]; then
+        archivos_scp+=("${files_dir}/sddm-login.jpg")
+    fi
+    if grep -q "^2\." <<< "$acciones" && [ -f "${files_dir}/kde-gpo-sync.py" ]; then
+        archivos_scp+=("${files_dir}/kde-gpo-sync.py")
     fi
 
-    echo ""
-    gum style --foreground 39 --bold "▶ [$EQ] Copiando tarea a $HOST..."
-
-    ARCHIVOS_SCP=("$SCRIPT_FINAL")
-    if grep -q "^1\." <<< "$ACCIONES" && [ -f "${FILES_DIR}/sddm-login.jpg" ]; then
-        ARCHIVOS_SCP+=("${FILES_DIR}/sddm-login.jpg")
+    echo "▶ [$host] Copiando tarea a $host..."
+    if [ ${#archivos_scp[@]} -gt 0 ]; then
+        if ! _aula_run_auth_cmd "$sudo_pass" \
+            scp -q -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
+            "${archivos_scp[@]}" "${SSH_USER}@${host}:/tmp/"; then
+            echo "✘ [$host] Falló copia de archivos complementarios por SCP." >&2
+            return 1
+        fi
     fi
 
-    if ! env SSH_ASKPASS="$ASKPASS_BIN" SSH_ASKPASS_REQUIRE=force \
-        scp -q -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o PubkeyAuthentication=no \
-        "${ARCHIVOS_SCP[@]}" "$USUARIO@$HOST:/tmp/" </dev/null; then
-        gum style --foreground 196 "✘ [$EQ] Falló copia por SCP (sin SSH/red o clave)."
-        FALLIDOS+=("${EQ} (SCP)")
-        continue
+    local remote_script="/tmp/aula_tarea_$(date +%s)_$$.sh"
+    if ! _aula_run_auth_cmd "$sudo_pass" \
+        scp -q -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
+        "$tarea_script" "${SSH_USER}@${host}:${remote_script}"; then
+        echo "✘ [$host] Falló copia de script de tarea por SCP." >&2
+        return 1
     fi
 
-    SCRIPT_REMOTO="/tmp/$(basename "$SCRIPT_FINAL")"
+    echo "▶ [$host] Ejecutando en $host (salida en vivo)..."
+    local tmp_out
+    tmp_out=$(mktemp /dev/shm/aula_out_XXXXXX)
+    : > "$tmp_out"
 
-    gum style --foreground 39 --bold "▶ [$EQ] Ejecutando en $HOST..."
-    OUT_LOG=$(mktemp "${TMP_BASE}/aula_out.XXXXXX")
-    set +e
-    printf '%s\n' "$CLAVE_COMUN" | \
-        env SSH_ASKPASS="$ASKPASS_BIN" SSH_ASKPASS_REQUIRE=force \
-        ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o PubkeyAuthentication=no \
-        "$USUARIO@$HOST" \
-        "sudo -S -p '' bash -c '
-            (while true; do sleep 60; sudo -n -v 2>/dev/null || break; done) &
-            KEEPALIVE_PID=\$!
-            trap \"kill \$KEEPALIVE_PID 2>/dev/null || true; rm -f \\\"$SCRIPT_REMOTO\\\" /tmp/sddm-login.jpg\" EXIT
-            bash \"$SCRIPT_REMOTO\"
-        '" | tee "$OUT_LOG"
-    SSH_RC=${PIPESTATUS[1]}
-    set -e
-    if [ "$SSH_RC" -eq 0 ] || { [ "$SSH_RC" -eq 255 ] && grep -q "Reiniciando equipo" "$OUT_LOG"; }; then
-        EXITOSOS+=("$EQ")
-    else
-        gum style --foreground 196 "✘ [$EQ] Falló ejecución remota (RC=$SSH_RC)."
-        FALLIDOS+=("${EQ} (RC=$SSH_RC)")
+    local remote_cmd
+    remote_cmd="set -e; IFS= read -r _P; printf '%s\n' \"\$_P\" | sudo -S -p '' -v >/dev/null 2>&1; unset _P; chmod 0700 '$remote_script'; echo '[$host] Privilegios sudo activos, iniciando tareas...'; (while true; do sleep 45; sudo -n -v >/dev/null 2>&1 || exit 0; done) 2>/dev/null & _KP=\$!; trap 'kill \$_KP 2>/dev/null || true; rm -f '$remote_script' /tmp/sddm-login.jpg /tmp/kde-gpo-sync.py 2>/dev/null || true' EXIT; SERVER_URL='${SERVER_URL}' AGENTE_VER='${AGENTE_VER}' sudo -n -E stdbuf -oL -eL bash '$remote_script'"
+
+    printf '%s\n' "$sudo_pass" | _aula_run_auth_cmd "$sudo_pass" \
+        ssh -T -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new \
+        "${SSH_USER}@${host}" "$remote_cmd" 2>&1 | stdbuf -oL -eL tee -a "$tmp_out"
+    local ssh_rc=${PIPESTATUS[1]}
+
+    local output
+    output=$(cat "$tmp_out")
+    rm -f "$tmp_out"
+
+    # Cuando la tarea reinicia el equipo, SSH corta la conexión devolviendo RC=255
+    if [ "$ssh_rc" -eq 0 ] || { [ "$ssh_rc" -eq 255 ] && grep -q "Reiniciando equipo" <<< "$output"; }; then
+        return 0
     fi
-    rm -f "$OUT_LOG"
-done
-
-gum style --border rounded --padding "1 3" --border-foreground 46 \
-    "RESUMEN DE EJECUCIÓN" \
-    "✔ Completados (${#EXITOSOS[@]}/${#OBJETIVOS[@]}): ${EXITOSOS[*]:-Ninguno}" \
-    "✘ Fallidos (${#FALLIDOS[@]}/${#OBJETIVOS[@]}): ${FALLIDOS[*]:-Ninguno}"
+    return "$ssh_rc"
+}
