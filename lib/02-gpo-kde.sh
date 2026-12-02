@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Módulo 02: payload_gpo (/etc/xdg/kwalletrc, Chrome flags/flatpak, instalación limpia de kde-gpo-sync.py)
+
+payload_gpo() {
+cat << 'GPOSCRIPT'
+EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
+echo "[$EQ_NAME] Aplicando políticas KDE (GPO) y desactivando KWallet..."
+mkdir -p /etc/xdg /etc/skel/.var/app/com.google.Chrome/config /etc/opt/chrome/policies/managed
+chmod -R 755 /etc/opt/chrome
+
+rm -f /etc/xdg/kdeglobals /etc/xdg/plasmashellrc
+
+cat << 'EOF_WALLET' > /etc/xdg/kwalletrc
+[Wallet]
+Enabled=false
+First Use=false
+EOF_WALLET
+
+printf '%s\n' "--password-store=basic" > /etc/skel/.var/app/com.google.Chrome/config/chrome-flags.conf
+
+if command -v flatpak >/dev/null 2>&1; then
+    flatpak override --system \
+        --no-talk-name=org.kde.kwalletd5 \
+        --no-talk-name=org.kde.kwalletd6 \
+        --filesystem=/etc/opt/chrome/policies:ro \
+        com.google.Chrome 2>/dev/null || true
+fi
+
+for hdir in /home/*; do
+    [ -d "$hdir" ] || continue
+    uname_h=$(basename "$hdir")
+    uid_h=$(id -u "$uname_h" 2>/dev/null || echo 0)
+    if [ "$uid_h" -ge 1000 ]; then
+        gid_h=$(id -g "$uname_h")
+        mkdir -p "$hdir/.var/app/com.google.Chrome/config" "$hdir/.config"
+        printf '%s\n' "--password-store=basic" > "$hdir/.var/app/com.google.Chrome/config/chrome-flags.conf"
+        cp -f /etc/xdg/kwalletrc "$hdir/.config/kwalletrc"
+        chown -R "$uid_h:$gid_h" "$hdir/.var" "$hdir/.config/kwalletrc" 2>/dev/null || true
+    fi
+done
+
+install -dm755 /usr/local/bin /etc/profile.d /etc/kde-gpo /var/cache/kde-gpo /run/kde-gpo
+if ! python3 -c "import ldap3, gssapi, cryptography" 2>/dev/null; then
+    echo "[$EQ_NAME] Instalando dependencias Python para GPO LDAP..."
+    pacman -S --noconfirm --needed python-ldap3 python-gssapi python-cryptography
+fi
+
+if [ -f /tmp/kde-gpo-sync.py ]; then
+    install -m 0755 -o root -g root /tmp/kde-gpo-sync.py /usr/local/bin/kde-gpo-sync.py
+    rm -f /tmp/kde-gpo-sync.py
+else
+    echo "[$EQ_NAME] ERROR: no se encontró /tmp/kde-gpo-sync.py" >&2
+    exit 1
+fi
+
+if ! grep -q "/usr/local/bin/kde-gpo-sync.py" /etc/pam.d/system-login 2>/dev/null; then
+    echo "session optional pam_exec.so quiet /usr/local/bin/kde-gpo-sync.py" >> /etc/pam.d/system-login
+fi
+
+cat << 'EOF_XDG' > /etc/profile.d/kde-gpo.sh
+export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
+EOF_XDG
+chmod 0644 /etc/profile.d/kde-gpo.sh
+
+echo "[$EQ_NAME] ✔ Políticas KDE y bloqueo de KWallet aplicados."
+GPOSCRIPT
+}
