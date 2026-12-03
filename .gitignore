@@ -1,6 +1,8 @@
 *.orig
-backup_v1_*/
+backup_*/
 review-instalador.txt
 __pycache__/
 *.pyc
-backup_v1_20261202_080253/
+dc01-aula-vigia-gpo/
+
+

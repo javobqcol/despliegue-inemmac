@@ -107,7 +107,7 @@ trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN' EXIT INT TERM
 while IFS= read -r linea; do
     case "$linea" in
         1.*) payload_base >> "$SCRIPT_FINAL" ;;
-        2.*) payload_gpo_kde >> "$SCRIPT_FINAL" ;;
+        2.*) payload_gpo >> "$SCRIPT_FINAL" ;;
         3.*) payload_vigia >> "$SCRIPT_FINAL" ;;
         7.*) payload_gpo_ad >> "$SCRIPT_FINAL" ;;
         4.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL" ;;
