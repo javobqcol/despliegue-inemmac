@@ -3,6 +3,7 @@
 
 payload_base() {
 cat << 'BASESCRIPT'
+set -e
 EQ_NAME=$(uname -n | cut -d. -f1)
 echo "[$EQ_NAME] Aplicando configuración base, teclado latam y SDDM (tema inemmac)..."
 
@@ -307,11 +308,20 @@ SHARE_SYSVOL="//${DC_FQDN}/sysvol"
 
 BG_DEST="/usr/local/share/backgrounds/sddm-login.jpg"
 BG_DEFAULT="/usr/local/share/backgrounds/.sddm-login-default.jpg"
-MNT_WP="/run/aula-wallpaper-mnt"
-MNT_SYS="/run/aula-sysvol-mnt"
+MNT_BASE="/run/aula-sddm-sync"
+MNT_WP="${MNT_BASE}/wp"
+MNT_SYS="${MNT_BASE}/sysvol"
 TMP_FILE="/tmp/aula-sddm-wp.img"
 BACKOFF_FILE="/run/aula-wallpaper-backoff.ts"
 BACKOFF_SEC=1800
+
+# Limpiar puntos de montaje heredados si quedaron atascados
+for old_mnt in /run/aula-sysvol-mnt /run/aula-wallpaper-mnt; do
+    if mountpoint -q "$old_mnt" 2>/dev/null; then
+        umount -l "$old_mnt" 2>/dev/null || true
+    fi
+    rmdir "$old_mnt" 2>/dev/null || true
+done
 
 HOST_SHORT=$(uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
 [ -n "$HOST_SHORT" ] || exit 1
@@ -327,10 +337,11 @@ fi
 export KRB5CCNAME=/tmp/krb5cc_0
 timeout 10 kinit -k "${HOST_SHORT}\$@${REALM}" 2>/dev/null || true
 
+install -dm700 "$MNT_BASE"
 mkdir -p "$MNT_WP" "$MNT_SYS"
 cleanup() {
-    umount "$MNT_WP" 2>/dev/null || true
-    umount "$MNT_SYS" 2>/dev/null || true
+    umount -l "$MNT_WP" 2>/dev/null || true
+    umount -l "$MNT_SYS" 2>/dev/null || true
     rm -f "$TMP_FILE" 2>/dev/null || true
 }
 trap cleanup EXIT

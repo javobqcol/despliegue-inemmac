@@ -7,7 +7,7 @@ set -e
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
 echo "[$EQ_NAME] Aplicando políticas KDE (GPO) y desactivando KWallet..."
 mkdir -p /etc/xdg /etc/skel/.var/app/com.google.Chrome/config /etc/opt/chrome/policies/managed
-chmod -R 755 /etc/opt/chrome
+find /etc/opt/chrome -type d -exec chmod 755 {} +
 
 rm -f /etc/xdg/kdeglobals /etc/xdg/plasmashellrc
 
@@ -73,6 +73,12 @@ cat << 'EOF_XDG' > /etc/profile.d/kde-gpo.sh
 export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
 EOF_XDG
 chmod 0644 /etc/profile.d/kde-gpo.sh
+
+install -dm755 /etc/xdg/plasma-workspace/env
+cat << 'EOF_PLASMA_XDG' > /etc/xdg/plasma-workspace/env/kde-gpo.sh
+export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
+EOF_PLASMA_XDG
+chmod 0644 /etc/xdg/plasma-workspace/env/kde-gpo.sh
 
 echo "[$EQ_NAME] ✔ Políticas KDE y bloqueo de KWallet aplicados."
 GPOSCRIPT

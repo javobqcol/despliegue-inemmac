@@ -61,8 +61,8 @@ run_on_host() {
     output=$(cat "$tmp_out")
     rm -f "$tmp_out"
 
-    # Cuando la tarea reinicia el equipo, SSH corta la conexión devolviendo RC=255
-    if [ "$ssh_rc" -eq 0 ] || { [ "$ssh_rc" -eq 255 ] && grep -q "Reiniciando equipo" <<< "$output"; }; then
+    # Cuando la tarea reinicia o apaga el equipo, SSH corta la conexión devolviendo RC=255
+    if [ "$ssh_rc" -eq 0 ] || { [ "$ssh_rc" -eq 255 ] && grep -qE "Reiniciando equipo|Apagando equipo" <<< "$output"; }; then
         return 0
     fi
     return "$ssh_rc"

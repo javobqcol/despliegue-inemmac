@@ -31,6 +31,8 @@ do
     source "${LIB_DIR}/${mod}"
 done
 
+check_deps
+
 if ! command -v gum >/dev/null 2>&1; then
     echo "Instalando gum..."
     sudo pacman -S --noconfirm gum

@@ -57,7 +57,9 @@ cat << 'EOF_SUDO_VIGIA' > /etc/sudoers.d/aula-vigia
 ALL ALL=(root) NOPASSWD: /usr/local/bin/aula-vigia-sync.py, /usr/local/bin/aula-check-usb.sh
 EOF_SUDO_VIGIA
 chmod 0440 /etc/sudoers.d/aula-vigia
-rm -f /etc/sudoers.d/aula-chrome-policy /usr/local/bin/aula-chrome-policy.py
+rm -f /etc/sudoers.d/aula-chrome-policy /usr/local/bin/aula-chrome-policy.py \
+    /etc/opt/chrome/policies/managed/aula-policy.json \
+    /etc/chromium/policies/managed/aula-policy.json
 
 cat << 'EOF_VIGIA_SYNC' > /usr/local/bin/aula-vigia-sync.py
 #!/usr/bin/env python3
@@ -65,12 +67,16 @@ cat << 'EOF_VIGIA_SYNC' > /usr/local/bin/aula-vigia-sync.py
 Helper privilegiado (invocado vía sudo -n desde aula-vigia.sh):
 1. Consulta directamente al servidor Vigía la política del host (evitando
    confiar en JSON enviado por stdin desde un usuario sin privilegios).
-2. Guarda /run/aula-vigia/policy_<uid>.json con permisos 0640 (root:root).
-3. Actualiza /etc/opt/chrome/policies/managed/aula-policy.json de forma atómica.
-4. Imprime la política JSON en stdout para que aula-vigia.sh aplique acciones de sesión.
+2. Verifica si el usuario pertenece al grupo exento (ej. Docentes).
+3. Guarda /run/aula-vigia/policy_<uid>.json con permisos 0640 (root:<gid_usuario>)
+   para que el wrapper de konsole pueda leerlo sin exponerlo a otros usuarios.
+4. Actualiza /etc/opt/chrome/policies/managed/20-aula-vigia.json de forma atómica
+   (separado de 10-aula-gpo.json para no pisar las políticas GPO AD).
+5. Imprime la política JSON en stdout para que aula-vigia.sh aplique acciones de sesión.
 """
 import json
 import os
+import pwd
 import re
 import socket
 import subprocess
@@ -81,8 +87,33 @@ from urllib.request import Request, urlopen
 import ssl
 
 RUN_DIR = Path("/run/aula-vigia")
-CHROME_POLICY = Path("/etc/opt/chrome/policies/managed/aula-policy.json")
+CHROME_POLICY = Path("/etc/opt/chrome/policies/managed/20-aula-vigia.json")
+CHROMIUM_POLICY = Path("/etc/chromium/policies/managed/20-aula-vigia.json")
 CONF_FILE = Path("/etc/aula-vigia/vigia.conf")
+
+
+def is_user_exempt(user: str, exempt_group: str) -> bool:
+    target = (exempt_group or "").strip().lower()
+    if not target or not user or user == "desconocido":
+        return False
+    try:
+        out = subprocess.check_output(["id", "-Gn", user], text=True, stderr=subprocess.DEVNULL, timeout=3)
+    except Exception:
+        return False
+    for raw_grp in out.split():
+        norm = raw_grp.strip().lower().split("\\")[-1]
+        if norm == target:
+            return True
+    return False
+
+
+def write_json_atomic(path: Path, payload: dict, gid: int = 0, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f".{path.name}.tmp"
+    tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.chown(tmp_path, 0, gid)
+    os.chmod(tmp_path, mode)
+    os.replace(tmp_path, path)
 
 
 def load_vigia_config() -> dict:
@@ -171,12 +202,50 @@ def main() -> int:
     RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
     os.chown(RUN_DIR, 0, 0)
 
+    poweroff_id = str(data.get("poweroff_id") or "").strip()
+    if poweroff_id:
+        last_po_file = RUN_DIR / "last_poweroff_id"
+        last_po = last_po_file.read_text(encoding="utf-8").strip() if last_po_file.is_file() else ""
+        if poweroff_id != last_po:
+            last_po_file.write_text(poweroff_id, encoding="utf-8")
+            os.chmod(last_po_file, 0o600)
+            subprocess.Popen(
+                ["systemctl", "poweroff", "--no-block"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            sys.stdout.write(json.dumps(data))
+            return 0
+
+    if is_user_exempt(user, str(data.get("exempt_group") or "")):
+        data["exempt"] = True
+        data["mode"] = "normal"
+        data["mute_speakers"] = False
+        data["screen_watch"] = False
+        data["policy"] = {
+            "usb_mount": True,
+            "browser_mode": "open",
+            "attention_lock": False,
+            "kiosk_restrictions": {
+                "action/shell_access": True,
+                "run_command": True,
+                "action/lock_screen": True,
+                "action/switch_user": True,
+            },
+        }
+    else:
+        data["exempt"] = False
+
+    try:
+        user_gid = pwd.getpwuid(uid).pw_gid
+        pol_mode = 0o640
+    except KeyError:
+        user_gid = 0
+        pol_mode = 0o644
+
     target_pol = RUN_DIR / f"policy_{uid}.json"
-    tmp_pol = RUN_DIR / f".policy_{uid}.json.tmp"
-    tmp_pol.write_text(json.dumps(data), encoding="utf-8")
-    os.chown(tmp_pol, 0, 0)
-    os.chmod(tmp_pol, 0o640)
-    os.replace(tmp_pol, target_pol)
+    write_json_atomic(target_pol, data, gid=user_gid, mode=pol_mode)
 
     pol = data.get("policy") or {}
     bmode = pol.get("browser_mode", "open")
@@ -199,12 +268,9 @@ def main() -> int:
     else:
         chrome_cfg = {}
 
-    CHROME_POLICY.parent.mkdir(parents=True, exist_ok=True)
-    tmp_chrome = CHROME_POLICY.with_suffix(".json.tmp")
-    tmp_chrome.write_text(json.dumps(chrome_cfg, indent=2), encoding="utf-8")
-    os.chown(tmp_chrome, 0, 0)
-    os.chmod(tmp_chrome, 0o644)
-    os.replace(tmp_chrome, CHROME_POLICY)
+    write_json_atomic(CHROME_POLICY, chrome_cfg, gid=0, mode=0o644)
+    if Path("/etc/chromium").exists():
+        write_json_atomic(CHROMIUM_POLICY, chrome_cfg, gid=0, mode=0o644)
 
     sys.stdout.write(json.dumps(data))
     return 0
@@ -250,7 +316,9 @@ polkit.addRule(function(action, subject) {
     if (action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") === 0) {
         try {
             polkit.spawn(["/usr/local/bin/aula-check-usb.sh", subject.user]);
-            return polkit.Result.YES;
+            // Permitido por Aula Vigía: delegar a la política estándar de Polkit
+            // (permite USB extraíbles en sesión activa, protege particiones del sistema).
+            return;
         } catch (e) {
             return polkit.Result.NO;
         }
@@ -316,6 +384,16 @@ fi
 rm -f "$BACKOFF_UNTIL_FILE"
 
 MODE_VAL=$(printf '%s' "$RESP" | python3 -c 'import sys, json; print(json.load(sys.stdin).get("mode","normal"))' 2>/dev/null || echo "normal")
+EXEMPT_VAL=$(printf '%s' "$RESP" | python3 -c 'import sys, json; print("1" if json.load(sys.stdin).get("exempt") else "0")' 2>/dev/null || echo "0")
+if [ "$EXEMPT_VAL" = "1" ]; then
+    OVL_PID_FILE="/tmp/vigia_attention_${CUR_UID}.pid"
+    if [ -f "$OVL_PID_FILE" ]; then
+        PID_OLD=$(cat "$OVL_PID_FILE" 2>/dev/null || true)
+        [ -n "$PID_OLD" ] && kill -TERM "$PID_OLD" 2>/dev/null || true
+        rm -f "$OVL_PID_FILE"
+    fi
+    exit 0
+fi
 ATTN_LOCK="0"
 [ "$MODE_VAL" = "attention" ] && ATTN_LOCK="1"
 

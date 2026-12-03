@@ -1,13 +1,36 @@
 #!/usr/bin/env bash
-# Módulo 04: payload_gpo_ad (consulta /api/gpo, reglas AD y reporte /api/inventory)
+# Módulo 04: payload_gpo_ad (consulta /api/gpo, reglas AD, wallpaper Plasma, recursos SMB/NFS, timer 2m e inventario)
 
 payload_gpo_ad() {
 cat << 'GPOADSCRIPT'
 set -e
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
 SERVER_URL="${SERVER_URL:-http://192.168.0.10:8765}"
-AGENTE_VER="${AGENTE_VER:-2.4-gpo}"
-echo "[$EQ_NAME] Consultando GPO AD y reportando inventario..."
+AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
+echo "[$EQ_NAME] Instalando sincronizador GPO AD (wallpaper, recursos SMB/NFS e inventario)..."
+
+pacman -S --noconfirm --needed cifs-utils nfs-utils curl >/dev/null 2>&1 || true
+mkdir -p /etc/aula-gpo-ad /usr/local/share/backgrounds /run/aula-gpo-ad /run/aula-shares
+
+cat << EOF_GPO_CONF > /etc/aula-gpo-ad/gpo.conf
+SERVER_URL="${SERVER_URL}"
+AGENTE_VER="${AGENTE_VER}"
+REALM="SAMDOM.INEMMAC.EDU"
+EOF_GPO_CONF
+chmod 0644 /etc/aula-gpo-ad/gpo.conf
+
+cat << 'EOF_GPO_SYNC' > /usr/local/bin/aula-gpo-ad-sync.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
+SERVER_URL="${SERVER_URL:-http://192.168.0.10:8765}"
+AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
+REALM="SAMDOM.INEMMAC.EDU"
+
+[ -r /etc/aula-vigia/vigia.conf ] && source /etc/aula-vigia/vigia.conf 2>/dev/null || true
+[ -n "${VIGIA_URL:-}" ] && SERVER_URL="$VIGIA_URL"
+[ -r /etc/aula-gpo-ad/gpo.conf ] && source /etc/aula-gpo-ad/gpo.conf 2>/dev/null || true
 
 CUR_USER=""
 CUR_UID=""
@@ -42,7 +65,14 @@ if [ -z "$CUR_USER" ] && [ -n "$FALLBACK_USER" ]; then
 fi
 [ -z "$CUR_USER" ] && { CUR_USER="sin_sesion"; CUR_UID="0"; }
 
-GPO_JSON=$(curl -fsS --max-time 4 "${SERVER_URL}/api/gpo?host=${EQ_NAME}&user=${CUR_USER}" 2>/dev/null || true)
+CURL_OPTS=(-fsS --max-time 4)
+[ -r /etc/aula-vigia/ca.pem ] && CURL_OPTS+=(--cacert /etc/aula-vigia/ca.pem)
+if [ -r /etc/aula-vigia/token ]; then
+    TOKEN_VAL=$(tr -d '[:space:]' < /etc/aula-vigia/token 2>/dev/null || true)
+    [ -n "$TOKEN_VAL" ] && CURL_OPTS+=(-H "X-Aula-Token: $TOKEN_VAL")
+fi
+
+GPO_JSON=$(curl "${CURL_OPTS[@]}" "${SERVER_URL}/api/gpo?host=${EQ_NAME}&user=${CUR_USER}" 2>/dev/null || true)
 POL_NAME="sin_conexion"
 OK_FLAG="false"
 ERR_MSG=""
@@ -50,15 +80,26 @@ ERR_MSG=""
 if [ -n "$GPO_JSON" ]; then
     OK_FLAG="true"
 
-    GPO_JSON="$GPO_JSON" python3 - "$CUR_USER" "$CUR_UID" << 'PYGPO'
+    GPO_JSON="$GPO_JSON" SERVER_URL="$SERVER_URL" REALM="$REALM" EQ_NAME="$EQ_NAME" \
+    python3 - "$CUR_USER" "$CUR_UID" << 'PYGPO'
+import hashlib
 import json
 import os
 import pwd
+import re
+import ssl
 import subprocess
 import sys
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 cur_user = sys.argv[1]
 cur_uid = int(sys.argv[2] or "0")
+server_url = os.environ.get("SERVER_URL", "http://192.168.0.10:8765").rstrip("/")
+realm = os.environ.get("REALM", "SAMDOM.INEMMAC.EDU")
+eq_name = os.environ.get("EQ_NAME", "").split(".")[0].upper()
+
 raw = os.environ.get("GPO_JSON", "")
 data = json.loads(raw) if raw.strip() else {}
 rules = data.get("rules") or {}
@@ -66,9 +107,12 @@ rules = data.get("rules") or {}
 def flag(key):
     return bool(rules.get(key))
 
+# --- 1. Políticas base de Google Chrome / Chromium (archivo separado 10-aula-gpo.json) ---
 chrome_pol = {}
 if flag("block_incognito"):
     chrome_pol["IncognitoModeAvailability"] = 1
+if flag("block_devtools"):
+    chrome_pol["DeveloperToolsAvailability"] = 2
 if flag("block_add_person"):
     chrome_pol["BrowserAddPersonEnabled"] = False
 if flag("safe_search"):
@@ -77,20 +121,99 @@ if flag("safe_search"):
 
 for pol_dir in ("/etc/opt/chrome/policies/managed", "/etc/chromium/policies/managed"):
     os.makedirs(pol_dir, exist_ok=True)
-    with open(os.path.join(pol_dir, "aula-policy.json"), "w", encoding="utf-8") as f:
+    legacy = os.path.join(pol_dir, "aula-policy.json")
+    if os.path.exists(legacy):
+        os.remove(legacy)
+    tmp_path = os.path.join(pol_dir, ".10-aula-gpo.json.tmp")
+    final_path = os.path.join(pol_dir, "10-aula-gpo.json")
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(chrome_pol, f, indent=2)
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, final_path)
 
 for stale in ("/etc/xdg/kdeglobals", "/etc/xdg/plasmashellrc"):
     if os.path.exists(stale):
         os.remove(stale)
 
-if flag("disable_faillock"):
+# --- 2. Reglas de sistema ---
+if "disable_faillock" in rules and rules.get("disable_faillock") is not None:
     os.makedirs("/etc/security", exist_ok=True)
-    with open("/etc/security/faillock.conf", "w", encoding="utf-8") as f:
-        f.write("deny = 0\nfail_interval = 900\nunlock_time = 0\n")
-    subprocess.run(["faillock", "--reset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if bool(rules.get("disable_faillock")):
+        with open("/etc/security/faillock.conf", "w", encoding="utf-8") as f:
+            f.write("deny = 0\nfail_interval = 900\nunlock_time = 0\n")
+        subprocess.run(["faillock", "--reset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print("[GPO-AD] faillock desactivado (deny=0, sin bloqueo)")
+    else:
+        try:
+            deny_n = max(1, min(50, int(rules.get("faillock_deny") or 3)))
+        except (TypeError, ValueError):
+            deny_n = 3
+        try:
+            unlock_s = max(0, min(86400, int(rules.get("faillock_unlock_time") if rules.get("faillock_unlock_time") is not None else 60)))
+        except (TypeError, ValueError):
+            unlock_s = 60
+        with open("/etc/security/faillock.conf", "w", encoding="utf-8") as f:
+            f.write(f"deny = {deny_n}\nfail_interval = 900\nunlock_time = {unlock_s}\n")
+        print(f"[GPO-AD] faillock configurado (deny={deny_n}, unlock_time={unlock_s}s)")
 
-# Nota: NAutoVTs=0 se aplica en el próximo reinicio para no cortar sesiones activas.
+# --- 2b. Política de energía (evitar suspensión/hibernación para mantener red y dominio) ---
+sleep_targets = ["sleep.target", "suspend.target", "hibernate.target", "hybrid-sleep.target"]
+powerdevil_content = None
+if "disable_sleep" in rules and rules.get("disable_sleep") is not None:
+    if bool(rules.get("disable_sleep")):
+        try:
+            screen_min = max(0, min(480, int(rules.get("screen_off_minutes") if rules.get("screen_off_minutes") is not None else 15)))
+        except (TypeError, ValueError):
+            screen_min = 15
+
+        os.makedirs("/etc/systemd/sleep.conf.d", exist_ok=True)
+        with open("/etc/systemd/sleep.conf.d/99-aula-no-sleep.conf", "w", encoding="utf-8") as f:
+            f.write(
+                "[Sleep]\n"
+                "AllowSuspend=no\n"
+                "AllowHibernation=no\n"
+                "AllowHybridSleep=no\n"
+                "AllowSuspendThenHibernate=no\n"
+            )
+        os.makedirs("/etc/systemd/logind.conf.d", exist_ok=True)
+        with open("/etc/systemd/logind.conf.d/98-aula-power.conf", "w", encoding="utf-8") as f:
+            f.write(
+                "[Login]\n"
+                "IdleAction=ignore\n"
+                "HandleSuspendKey=ignore\n"
+                "HandleHibernateKey=ignore\n"
+            )
+        subprocess.run(["systemctl", "mask", *sleep_targets], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+        if screen_min == 0:
+            disp_block = "TurnOffDisplayWhenIdle=false\nDimDisplayWhenIdle=false\n"
+        else:
+            disp_sec = screen_min * 60
+            disp_block = f"TurnOffDisplayWhenIdle=true\nTurnOffDisplayIdleTimeoutSec={disp_sec}\nDimDisplayWhenIdle=false\n"
+
+        powerdevil_content = (
+            "[AC][SuspendAndShutdown]\nAutoSuspendAction=0\n\n"
+            "[Battery][SuspendAndShutdown]\nAutoSuspendAction=0\n\n"
+            "[LowBattery][SuspendAndShutdown]\nAutoSuspendAction=0\n\n"
+            f"[AC][Display]\n{disp_block}\n"
+            f"[Battery][Display]\n{disp_block}\n"
+            f"[LowBattery][Display]\n{disp_block}"
+        )
+        os.makedirs("/etc/xdg", exist_ok=True)
+        with open("/etc/xdg/powerdevilrc", "w", encoding="utf-8") as f:
+            f.write(powerdevil_content)
+        print(f"[GPO-AD] Suspensión desactivada (pantalla: {'nunca' if screen_min == 0 else f'{screen_min} min'})")
+    else:
+        for p in (
+            "/etc/systemd/sleep.conf.d/99-aula-no-sleep.conf",
+            "/etc/systemd/logind.conf.d/98-aula-power.conf",
+            "/etc/xdg/powerdevilrc",
+        ):
+            if os.path.exists(p):
+                os.remove(p)
+        subprocess.run(["systemctl", "unmask", *sleep_targets], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        print("[GPO-AD] Suspensión restaurada a comportamiento normal")
+
 if flag("disable_tty") or flag("disable_chvt"):
     os.makedirs("/etc/systemd/logind.conf.d", exist_ok=True)
     with open("/etc/systemd/logind.conf.d/99-aula-gpo.conf", "w", encoding="utf-8") as f:
@@ -114,19 +237,446 @@ if flag("kwin_low_effects"):
             "slidingpopupsEnabled=false\n"
         )
 
+# --- 3. Fondo de escritorio (KDE Plasma 6) ---
+def download_wallpaper(rel_name: str) -> tuple[str, str]:
+    fname = os.path.basename(str(rel_name or "").strip())
+    ext = os.path.splitext(fname)[1].lower()
+    if not fname or ext not in (".jpg", ".jpeg", ".png", ".webp"):
+        return "", ""
+    url = f"{server_url}/api/wallpaper?{urlencode({'file': fname})}"
+    headers = {}
+    tok_path = Path("/etc/aula-vigia/token")
+    if tok_path.is_file():
+        tok = tok_path.read_text(encoding="utf-8").strip()
+        if tok:
+            headers["X-Aula-Token"] = tok
+    ctx = None
+    if url.startswith("https://"):
+        ca_path = Path("/etc/aula-vigia/ca.pem")
+        ctx = ssl.create_default_context(cafile=str(ca_path)) if ca_path.is_file() else ssl._create_unverified_context()
+    try:
+        req = Request(url, headers=headers)
+        with urlopen(req, timeout=6, context=ctx) as resp:
+            blob = resp.read()
+        if not blob:
+            return "", ""
+        digest = hashlib.sha256(blob).hexdigest()
+        short_hash = digest[:12]
+        bg_dir = Path("/usr/local/share/backgrounds")
+        bg_dir.mkdir(parents=True, exist_ok=True)
+        dest = bg_dir / f"aula-desktop-{short_hash}{ext}"
+        if not dest.is_file():
+            tmp_wp = bg_dir / f".{dest.name}.tmp"
+            tmp_wp.write_bytes(blob)
+            os.chmod(tmp_wp, 0o644)
+            os.replace(tmp_wp, dest)
+        # Limpiar fondos de escritorio anteriores para no acumular archivos ni confundir la caché de Plasma
+        for old_wp in bg_dir.glob("aula-desktop-*"):
+            if old_wp != dest and old_wp.is_file():
+                try:
+                    old_wp.unlink()
+                except OSError:
+                    pass
+        return str(dest), digest
+    except Exception as exc:
+        print(f"[GPO-AD] AVISO: no se pudo descargar wallpaper '{fname}': {exc}")
+        return "", ""
+
+
+def _detect_user_gui_env(uid: int) -> dict:
+    extra = {}
+    try:
+        pids = subprocess.check_output(
+            ["pgrep", "-u", str(uid), "-f", "plasmashell|kwin_wayland"],
+            text=True, stderr=subprocess.DEVNULL, timeout=3
+        ).split()
+    except Exception:
+        pids = []
+    for pid in pids:
+        env_path = f"/proc/{pid}/environ"
+        if not os.path.isfile(env_path):
+            continue
+        try:
+            raw_env = Path(env_path).read_bytes().split(b"\x00")
+            for item in raw_env:
+                if b"=" in item:
+                    k, v = item.decode("utf-8", errors="ignore").split("=", 1)
+                    if k in ("DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE"):
+                        extra[k] = v
+        except Exception:
+            pass
+    return extra
+
+
+def _update_appletsrc_wallpaper(appletsrc_path: str, wp_uri: str, uid: int, gid: int) -> bool:
+    p = Path(appletsrc_path)
+    if not p.is_file():
+        return False
+    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+
+    # Detectar IDs de containments de escritorio (no paneles)
+    desktop_ids = []
+    cur_sec = ""
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            cur_sec = s
+            continue
+        m = re.match(r"^\[Containments\]\[(\d+)\]$", cur_sec)
+        if m and s.startswith("plugin="):
+            plug = s.split("=", 1)[1].strip()
+            if plug in ("org.kde.plasma.folder", "org.kde.desktopcontainment"):
+                cid = m.group(1)
+                if cid not in desktop_ids:
+                    desktop_ids.append(cid)
+
+    if not desktop_ids:
+        return False
+
+    # Reescribir líneas preservando intactas todas las demás secciones
+    wp_sec_map = {f"[Containments][{cid}][Wallpaper][org.kde.image][General]": cid for cid in desktop_ids}
+    cont_sec_map = {f"[Containments][{cid}]": cid for cid in desktop_ids}
+    seen_wp_sec = set()
+    seen_wp_img = set()
+    seen_cont_plug = set()
+
+    out = []
+    cur_sec = ""
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            # Antes de cerrar la sección anterior, insertar clave faltante si corresponde
+            if cur_sec in wp_sec_map and cur_sec not in seen_wp_img:
+                out.append(f"Image={wp_uri}")
+                seen_wp_img.add(cur_sec)
+            if cur_sec in cont_sec_map and cur_sec not in seen_cont_plug:
+                out.append("wallpaperPlugin=org.kde.image")
+                seen_cont_plug.add(cur_sec)
+            cur_sec = s
+            if cur_sec in wp_sec_map:
+                seen_wp_sec.add(cur_sec)
+            out.append(line)
+            continue
+
+        if cur_sec in wp_sec_map and s.startswith("Image="):
+            out.append(f"Image={wp_uri}")
+            seen_wp_img.add(cur_sec)
+            continue
+        if cur_sec in cont_sec_map and s.startswith("wallpaperPlugin="):
+            out.append("wallpaperPlugin=org.kde.image")
+            seen_cont_plug.add(cur_sec)
+            continue
+        out.append(line)
+
+    if cur_sec in wp_sec_map and cur_sec not in seen_wp_img:
+        out.append(f"Image={wp_uri}")
+        seen_wp_img.add(cur_sec)
+    if cur_sec in cont_sec_map and cur_sec not in seen_cont_plug:
+        out.append("wallpaperPlugin=org.kde.image")
+        seen_cont_plug.add(cur_sec)
+
+    # Añadir secciones Wallpaper que aún no existían para esos containments
+    for sec_hdr in wp_sec_map:
+        if sec_hdr not in seen_wp_sec:
+            out.append("")
+            out.append(sec_hdr)
+            out.append(f"Image={wp_uri}")
+
+    tmp = p.parent / f".{p.name}.aula.tmp"
+    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    os.chown(tmp, uid, gid)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+    return True
+
+
+def apply_plasma_wallpaper(uid: int, gid: int, username: str, uhome: str, wp_path: str, wp_hash: str) -> None:
+    run_state = Path("/run/aula-gpo-ad")
+    run_state.mkdir(parents=True, exist_ok=True)
+    sig_file = run_state / f"wp_applied_{uid}"
+    cur_sig = f"{wp_path}:{wp_hash}"
+    if sig_file.is_file() and sig_file.read_text(encoding="utf-8").strip() == cur_sig:
+        print(f"[GPO-AD] Wallpaper ya vigente para {username}: {wp_path}")
+        return
+    runtime_dir = f"/run/user/{uid}"
+    bus_path = f"{runtime_dir}/bus"
+    if not os.path.exists(bus_path):
+        print(f"[GPO-AD] Sin bus D-Bus gráfico para {username} ({bus_path})")
+        return
+
+    gui_env = _detect_user_gui_env(uid)
+    env_args = [
+        f"USER={username}",
+        f"LOGNAME={username}",
+        f"HOME={uhome}",
+        f"XDG_RUNTIME_DIR={runtime_dir}",
+        f"DBUS_SESSION_BUS_ADDRESS={gui_env.get('DBUS_SESSION_BUS_ADDRESS', f'unix:path={bus_path}')}",
+    ]
+    if gui_env.get("WAYLAND_DISPLAY"):
+        env_args.append(f"WAYLAND_DISPLAY={gui_env['WAYLAND_DISPLAY']}")
+    if gui_env.get("DISPLAY"):
+        env_args.append(f"DISPLAY={gui_env['DISPLAY']}")
+    if gui_env.get("XAUTHORITY"):
+        env_args.append(f"XAUTHORITY={gui_env['XAUTHORITY']}")
+    if not gui_env.get("WAYLAND_DISPLAY") and not gui_env.get("DISPLAY"):
+        env_args.append("QT_QPA_PLATFORM=offscreen")
+
+    base_cmd = ["setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "env", *env_args]
+
+    # Intento 1: plasma-apply-wallpaperimage (rápido si widgets no están bloqueados)
+    res = subprocess.run(
+        [*base_cmd, "plasma-apply-wallpaperimage", wp_path],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=10, check=False,
+    )
+    if res.returncode == 0:
+        sig_file.write_text(cur_sig, encoding="utf-8")
+        print(f"[GPO-AD] Wallpaper aplicado a {username}: {wp_path}")
+        return
+
+    # Intento 2: D-Bus directo a PlasmaShell
+    wp_uri = f"file://{wp_path}"
+    js_script = (
+        'var ds = desktops();'
+        'for (var i = 0; i < ds.length; i++) {'
+        '  var d = ds[i];'
+        '  d.wallpaperPlugin = "org.kde.image";'
+        '  d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];'
+        f'  d.writeConfig("Image", "{wp_uri}");'
+        '}'
+    )
+    res2 = subprocess.run(
+        [*base_cmd, "busctl", "--user", "call", "org.kde.plasmashell", "/PlasmaShell",
+         "org.kde.PlasmaShell", "evaluateScript", "s", js_script],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=10, check=False,
+    )
+    if res2.returncode == 0:
+        sig_file.write_text(cur_sig, encoding="utf-8")
+        print(f"[GPO-AD] Wallpaper aplicado vía D-Bus a {username}: {wp_path}")
+        return
+
+    # Intento 3 (Kiosk / Widgets are locked): actualizar plasma-org.kde.plasma.desktop-appletsrc
+    # deteniendo brevemente plasma-plasmashell.service para que no sobrescriba al cerrar.
+    appletsrc = os.path.join(uhome, ".config", "plasma-org.kde.plasma.desktop-appletsrc")
+    if os.path.isfile(appletsrc):
+        subprocess.run(
+            [*base_cmd, "systemctl", "--user", "stop", "plasma-plasmashell.service"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+        )
+        updated = _update_appletsrc_wallpaper(appletsrc, wp_uri, uid, gid)
+        subprocess.run(
+            [*base_cmd, "systemctl", "--user", "start", "plasma-plasmashell.service"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+        )
+        if updated:
+            sig_file.write_text(cur_sig, encoding="utf-8")
+            print(f"[GPO-AD] Wallpaper aplicado en modo Kiosk a {username}: {wp_path}")
+            return
+
+    print(f"[GPO-AD] AVISO aplicando wallpaper a {username}: {res.stderr.strip()} | dbus: {res2.stderr.strip()}")
+
+
+# --- 4. Montaje de recursos compartidos (Samba / NFS) ---
+def read_proc_mounts() -> dict[str, dict]:
+    mounts = {}
+    try:
+        with open("/proc/mounts", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 4:
+                    src = parts[0].replace("\\040", " ")
+                    target = parts[1].replace("\\040", " ")
+                    fstype = parts[2]
+                    opts = set(parts[3].split(","))
+                    mounts[target] = {"source": src, "fstype": fstype, "opts": opts}
+    except Exception:
+        pass
+    return mounts
+
+
+def sync_shared_resources(uid: int, gid: int, username: str, uhome: str, shared_list: list) -> None:
+    user_mnt_base = Path("/run/aula-shares") / username
+    user_mnt_base.mkdir(parents=True, exist_ok=True, mode=0o755)
+    link_dir = Path(uhome) / "Compartidos"
+
+    desired = {}
+    for item in (shared_list or []):
+        if not isinstance(item, dict):
+            continue
+        proto = str(item.get("protocol") or "smb").strip().lower()
+        source = str(item.get("source") or "").strip()
+        mode = "rw" if str(item.get("mode") or "ro").strip().lower() == "rw" else "ro"
+        raw_name = str(item.get("name") or "").strip() or source.rstrip("/").split("/")[-1]
+        name = re.sub(r"[^A-Za-z0-9._ -]", "", raw_name).strip().lstrip(".")
+        if proto not in ("smb", "nfs") or not source or not name:
+            continue
+        desired[name] = {"protocol": proto, "source": source, "mode": mode}
+
+    current_mounts = read_proc_mounts()
+
+    # Desmontar recursos ya no incluidos en la política del usuario
+    for existing in list(user_mnt_base.iterdir()):
+        if existing.name not in desired:
+            mnt_str = str(existing)
+            if mnt_str in current_mounts:
+                subprocess.run(["umount", "-l", mnt_str], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            try:
+                existing.rmdir()
+            except OSError:
+                pass
+
+    # Limpiar enlaces simbólicos obsoletos en ~/Compartidos (sin tocar archivos reales)
+    if link_dir.is_dir():
+        for entry in list(link_dir.iterdir()):
+            if entry.is_symlink():
+                try:
+                    target_link = os.readlink(entry)
+                except OSError:
+                    continue
+                if target_link.startswith("/run/aula-shares/") and entry.name not in desired:
+                    entry.unlink(missing_ok=True)
+
+    if not desired:
+        return
+
+    link_dir.mkdir(parents=True, exist_ok=True)
+    os.chown(link_dir, uid, gid)
+
+    machine_krb_ready = False
+    for name, cfg in desired.items():
+        mnt_path = user_mnt_base / name
+        mnt_path.mkdir(parents=True, exist_ok=True)
+        mnt_str = str(mnt_path)
+        proto = cfg["protocol"]
+        source = cfg["source"]
+        mode = cfg["mode"]
+
+        existing_m = current_mounts.get(mnt_str)
+        needs_mount = True
+        if existing_m:
+            cur_mode = "rw" if "rw" in existing_m["opts"] else "ro"
+            same_src = existing_m["source"].rstrip("/").lower() == source.rstrip("/").lower()
+            if same_src and cur_mode == mode:
+                needs_mount = False
+            else:
+                subprocess.run(["umount", "-l", mnt_str], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+        mounted_ok = not needs_mount
+        if needs_mount:
+            if proto == "smb":
+                # SSSD/PAM crea tickets como /tmp/krb5cc_<uid>_XXXXXX; cifs.upcall busca /tmp/krb5cc_<uid>
+                cc_std = Path(f"/tmp/krb5cc_{uid}")
+                cc_cands = sorted(Path("/tmp").glob(f"krb5cc_{uid}_*"), key=lambda x: x.stat().st_mtime, reverse=True)
+                if cc_cands:
+                    newest_cc = cc_cands[0]
+                    if (not cc_std.is_file()) or (newest_cc.stat().st_mtime > cc_std.stat().st_mtime):
+                        tmp_cc = Path(f"/tmp/.krb5cc_{uid}.tmp")
+                        tmp_cc.write_bytes(newest_cc.read_bytes())
+                        os.chown(tmp_cc, uid, gid)
+                        os.chmod(tmp_cc, 0o600)
+                        os.replace(tmp_cc, cc_std)
+
+                opts_user = f"username={username},sec=krb5,cruid={uid},uid={uid},gid={gid},vers=3.0,{mode},file_mode=0664,dir_mode=0775,soft"
+                res = subprocess.run(
+                    ["mount", "-t", "cifs", source, mnt_str, "-o", opts_user],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=12, check=False,
+                )
+                if res.returncode == 0:
+                    mounted_ok = True
+                else:
+                    # Respaldo con ticket de máquina (útil para recursos con Domain Computers, ej. Instaladores)
+                    if not machine_krb_ready and eq_name:
+                        env_m = dict(os.environ, KRB5CCNAME="/tmp/krb5cc_0")
+                        subprocess.run(
+                            ["kinit", "-k", f"{eq_name}$@{realm}"],
+                            env=env_m, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=False,
+                        )
+                        machine_krb_ready = True
+                    opts_mach = f"sec=krb5,uid={uid},gid={gid},vers=3.0,{mode},file_mode=0664,dir_mode=0775,soft"
+                    env_m = dict(os.environ, KRB5CCNAME="/tmp/krb5cc_0")
+                    res2 = subprocess.run(
+                        ["mount", "-t", "cifs", source, mnt_str, "-o", opts_mach],
+                        env=env_m, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=12, check=False,
+                    )
+                    if res2.returncode == 0:
+                        mounted_ok = True
+                    else:
+                        print(f"[GPO-AD] AVISO montando SMB '{name}' ({source}): {res.stderr.strip() or res2.stderr.strip()}")
+            else:
+                opts_nfs = f"{mode},soft,timeo=50,retrans=2"
+                res = subprocess.run(
+                    ["mount", "-t", "nfs", source, mnt_str, "-o", opts_nfs],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=12, check=False,
+                )
+                if res.returncode == 0:
+                    mounted_ok = True
+                else:
+                    print(f"[GPO-AD] AVISO montando NFS '{name}' ({source}): {res.stderr.strip()}")
+
+        if mounted_ok:
+            link_path = link_dir / name
+            if link_path.is_symlink():
+                if os.readlink(link_path) != mnt_str:
+                    link_path.unlink()
+                    os.symlink(mnt_str, link_path)
+            elif not link_path.exists():
+                os.symlink(mnt_str, link_path)
+            if link_path.is_symlink():
+                os.lchown(link_path, uid, gid)
+            print(f"[GPO-AD] Recurso activo: {name} ({proto.upper()}, {mode}) -> {link_path}")
+
+
+# --- 5. Aplicación por usuario activo ---
 if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
     try:
-        uhome = pwd.getpwnam(cur_user).pw_dir or f"/home/{cur_user}"
+        pw = pwd.getpwnam(cur_user)
+        uhome = pw.pw_dir or f"/home/{cur_user}"
+        ugid = pw.pw_gid
     except KeyError:
         uhome = f"/home/{cur_user}"
+        ugid = cur_uid
+
     print(f"[GPO-AD] Usuario detectado: {cur_user} (UID={cur_uid}) -> home={uhome} (existe={os.path.isdir(uhome)})")
-    if os.path.isdir(uhome) and flag("disable_baloo"):
-        cfg_dir = os.path.join(uhome, ".config")
-        os.makedirs(cfg_dir, exist_ok=True)
-        baloo_path = os.path.join(cfg_dir, "baloofilerc")
-        with open(baloo_path, "w", encoding="utf-8") as f:
-            f.write("[Basic Settings]\nIndexing-Enabled=false\n")
-        subprocess.run(["chown", "-R", cur_user, cfg_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.path.isdir(uhome):
+        if flag("disable_baloo"):
+            cfg_dir = os.path.join(uhome, ".config")
+            os.makedirs(cfg_dir, exist_ok=True)
+            baloo_path = os.path.join(cfg_dir, "baloofilerc")
+            with open(baloo_path, "w", encoding="utf-8") as f:
+                f.write("[Basic Settings]\nIndexing-Enabled=false\n")
+            subprocess.run(["chown", "-R", f"{cur_uid}:{ugid}", cfg_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        if powerdevil_content is not None:
+            cfg_dir = os.path.join(uhome, ".config")
+            os.makedirs(cfg_dir, exist_ok=True)
+            pd_path = Path(cfg_dir) / "powerdevilrc"
+            old_pd = pd_path.read_text(encoding="utf-8", errors="ignore") if pd_path.is_file() else ""
+            if old_pd != powerdevil_content:
+                pd_path.write_text(powerdevil_content, encoding="utf-8")
+                os.chown(pd_path, cur_uid, ugid)
+                runtime_dir = f"/run/user/{cur_uid}"
+                bus_path = f"{runtime_dir}/bus"
+                if os.path.exists(bus_path):
+                    subprocess.run(
+                        [
+                            "setpriv", f"--reuid={cur_uid}", f"--regid={ugid}", "--clear-groups",
+                            "env", f"USER={cur_user}", f"HOME={uhome}",
+                            f"XDG_RUNTIME_DIR={runtime_dir}",
+                            f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus_path}",
+                            "systemctl", "--user", "try-restart", "plasma-powerdevil.service",
+                        ],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=False,
+                    )
+
+        if flag("desktop_wallpaper") and rules.get("desktop_wallpaper_path"):
+            req_wp = rules.get("desktop_wallpaper_path")
+            print(f"[GPO-AD] Wallpaper solicitado por GPO: {req_wp}")
+            wp_local, wp_hash = download_wallpaper(req_wp)
+            if wp_local:
+                apply_plasma_wallpaper(cur_uid, ugid, cur_user, uhome, wp_local, wp_hash)
+
+        sr_list = rules.get("shared_resources") or []
+        print(f"[GPO-AD] Recursos compartidos recibidos de DC01: {len(sr_list)}")
+        sync_shared_resources(cur_uid, ugid, cur_user, uhome, sr_list)
 else:
     print(f"[GPO-AD] Sin sesión de usuario >= 1000 activa (user={cur_user}, uid={cur_uid})")
 
@@ -138,10 +688,9 @@ import sys, json
 try:
     d = json.load(sys.stdin)
     print(d.get("policy") or "Sin GPO")
-except Exception as exc:
-    sys.stderr.write(f"AVISO: no se pudo leer el nombre de política GPO: {exc}\n")
+except Exception:
     print("Sin GPO")
-' 2> >(tee /dev/stderr | logger -t aula-gpo-ad))
+' 2>/dev/null || echo "Sin GPO")
 else
     ERR_MSG="Sin respuesta de /api/gpo"
 fi
@@ -149,11 +698,13 @@ fi
 NOW_TS=$(date '+%Y-%m-%d %H:%M:%S')
 PAYLOAD=$(python3 -c '
 import json, sys
-host, user, pol, ver, ts, ok, err = sys.argv[1:9]
+host, user, pol, ver, ts, ok, err = sys.argv[1:8]
 print(json.dumps({
     "host": host,
     "user": user,
     "policy": pol,
+    "last_user": user,
+    "last_mode": pol,
     "version": ver,
     "source": "ad-gpo",
     "timestamp": ts,
@@ -162,11 +713,41 @@ print(json.dumps({
 }))
 ' "$EQ_NAME" "$CUR_USER" "$POL_NAME" "$AGENTE_VER" "$NOW_TS" "$OK_FLAG" "$ERR_MSG")
 
-curl -fsS --max-time 3 -X POST \
+curl "${CURL_OPTS[@]}" -X POST \
     -H "Content-Type: application/json" \
     -d "$PAYLOAD" \
     "${SERVER_URL}/api/inventory" >/dev/null 2>&1 || true
 
-echo "[$EQ_NAME] ✔ GPO AD ($POL_NAME) e inventario reportado."
+echo "[$EQ_NAME] ✔ GPO AD ($POL_NAME) sincronizada e inventario reportado."
+EOF_GPO_SYNC
+chmod 0755 /usr/local/bin/aula-gpo-ad-sync.sh
+
+cat << 'EOF_GPO_SVC' > /etc/systemd/system/aula-gpo-ad.service
+[Unit]
+Description=Sincronización periódica de políticas GPO AD (wallpaper, recursos SMB/NFS e inventario)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aula-gpo-ad-sync.sh
+EOF_GPO_SVC
+
+cat << 'EOF_GPO_TMR' > /etc/systemd/system/aula-gpo-ad.timer
+[Unit]
+Description=Temporizador de sincronización GPO AD (cada 20 segundos)
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=20s
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target
+EOF_GPO_TMR
+
+systemctl daemon-reload
+systemctl enable --now aula-gpo-ad.timer
+/usr/local/bin/aula-gpo-ad-sync.sh
 GPOADSCRIPT
 }
