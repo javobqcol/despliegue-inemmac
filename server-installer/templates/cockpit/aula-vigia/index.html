@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Aula Vigía v2</title>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script src="../base1/cockpit.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1 id="school-title">Aula Vigía v2.0</h1>
+      <span id="stats" class="badge">Cargando...</span>
+    </div>
+    <div class="controls">
+      <label>Modo de Aula:
+        <select id="mode-select">
+          <option value="normal">🟢 Clase Normal</option>
+          <option value="exam">🟡 Modo Evaluación (Sin USB/Web)</option>
+          <option value="attention">🔴 Atención al Tablero</option>
+        </select>
+      </label>
+      <button type="button" id="speakers-global-btn" class="ctrl-btn">Silenciar parlantes</button>
+      <button type="button" id="allowlist-btn" class="ctrl-btn">📋 Sitios Evaluación</button>
+      <button type="button" id="poweroff-all-btn" class="ctrl-btn danger-btn">⏻ Apagar todos</button>
+      <label>Columnas:
+        <select id="cols-select">
+          <option value="3">3</option>
+          <option value="4" selected>4</option>
+          <option value="5">5</option>
+        </select>
+      </label>
+    </div>
+  </header>
+  <main id="grid" class="grid cols-4"></main>
+  <div id="vigia-toast" class="vigia-toast" role="status" aria-live="polite"></div>
+  <script src="app.js?v=4"></script>
+</body>
+</html>

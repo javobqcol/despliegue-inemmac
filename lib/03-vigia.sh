@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Módulo 03: payload_vigia (política obtenida por el helper root, USB polkit, bloqueo tablero, timer 5s con backoff)
 
 payload_vigia() {
 cat << 'EOF_VIGIA'
 set -e
 EQUIPO=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
+SERVER_IP="${SERVER_IP:-192.168.10.10}"
+SERVER_URL="${SERVER_URL:-http://${SERVER_IP}:8765}"
 echo "[$EQUIPO] Instalando monitor y políticas en tiempo real (aula-vigia)..."
 pacman -S --noconfirm --needed spectacle imagemagick curl tk >/dev/null
 
@@ -14,8 +17,9 @@ chmod 0750 /etc/aula-vigia
 [ -f /etc/aula-vigia/token ] && chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token
 
 cat << EOF_VIGIA_CONF > /etc/aula-vigia/vigia.conf
-VIGIA_URL="${SERVER_URL:-http://192.168.0.10:8765}"
-# Opcional: si configuras TLS en el servidor, cambia a https://dc01.samdom.inemmac.edu:8765
+VIGIA_URL="${SERVER_URL}"
+VIGIA_SERVER_IP="${SERVER_IP}"
+# Opcional: si configuras TLS en el servidor, cambia VIGIA_URL a https://<tu-servidor>:8765
 # y coloca el certificado raíz en /etc/aula-vigia/ca.pem
 VIGIA_CA="/etc/aula-vigia/ca.pem"
 VIGIA_TOKEN_FILE="/etc/aula-vigia/token"
@@ -118,7 +122,8 @@ def write_json_atomic(path: Path, payload: dict, gid: int = 0, mode: int = 0o644
 
 def load_vigia_config() -> dict:
     cfg = {
-        "VIGIA_URL": "http://192.168.0.10:8765",
+        "VIGIA_URL": "http://127.0.0.1:8765",
+        "VIGIA_SERVER_IP": "",
         "VIGIA_CA": "/etc/aula-vigia/ca.pem",
         "VIGIA_TOKEN_FILE": "/etc/aula-vigia/token",
     }
@@ -249,7 +254,8 @@ def main() -> int:
 
     pol = data.get("policy") or {}
     bmode = pol.get("browser_mode", "open")
-    allowed = pol.get("allowed_urls") or ["192.168.0.10"]
+    default_allow = [cfg["VIGIA_SERVER_IP"]] if cfg.get("VIGIA_SERVER_IP") else []
+    allowed = pol.get("allowed_urls") or default_allow
 
     if bmode == "restricted":
         chrome_cfg = {
@@ -332,7 +338,7 @@ CUR_UID=$(id -u)
 CUR_USER=$(id -un 2>/dev/null || echo "${USER:-unknown}")
 [ "$CUR_UID" -lt 10000 ] && exit 0
 
-VIGIA_URL="${SERVER_URL:-http://192.168.0.10:8765}"
+VIGIA_URL="${SERVER_URL:-http://127.0.0.1:8765}"
 VIGIA_CA="/etc/aula-vigia/ca.pem"
 VIGIA_TOKEN_FILE="/etc/aula-vigia/token"
 SCREEN_INTERVAL=12

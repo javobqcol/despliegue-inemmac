@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# Módulo 00: configuración global y validación de dependencias en el equipo de control
-
-SERVER_URL="${SERVER_URL:-http://192.168.0.10:8765}"
-AGENTE_VER="${AGENTE_VER:-2.4-gpo}"
-[ -r "${SCRIPT_DIR:-.}/aula.conf" ] && source "${SCRIPT_DIR:-.}/aula.conf"
-export SERVER_URL AGENTE_VER
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Módulo 00: validación de dependencias en el equipo de control
 
 check_deps() {
     local faltan=()

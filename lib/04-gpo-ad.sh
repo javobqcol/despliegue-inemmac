@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Módulo 04: payload_gpo_ad (consulta /api/gpo, reglas AD, wallpaper Plasma, recursos SMB/NFS, timer 2m e inventario)
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Módulo 04: payload_gpo_ad (consulta /api/gpo, reglas AD, wallpaper Plasma, recursos SMB/NFS, timer 20s e inventario)
 
 payload_gpo_ad() {
 cat << 'GPOADSCRIPT'
 set -e
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
-SERVER_URL="${SERVER_URL:-http://192.168.0.10:8765}"
+DOMAIN="${DOMAIN:-aula.colegio.local}"
+REALM="${REALM:-${DOMAIN^^}}"
+SERVER_IP="${SERVER_IP:-192.168.10.10}"
+SERVER_URL="${SERVER_URL:-http://${SERVER_IP}:8765}"
 AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
 echo "[$EQ_NAME] Instalando sincronizador GPO AD (wallpaper, recursos SMB/NFS e inventario)..."
 
@@ -15,7 +19,7 @@ mkdir -p /etc/aula-gpo-ad /usr/local/share/backgrounds /run/aula-gpo-ad /run/aul
 cat << EOF_GPO_CONF > /etc/aula-gpo-ad/gpo.conf
 SERVER_URL="${SERVER_URL}"
 AGENTE_VER="${AGENTE_VER}"
-REALM="SAMDOM.INEMMAC.EDU"
+REALM="${REALM}"
 EOF_GPO_CONF
 chmod 0644 /etc/aula-gpo-ad/gpo.conf
 
@@ -24,9 +28,9 @@ cat << 'EOF_GPO_SYNC' > /usr/local/bin/aula-gpo-ad-sync.sh
 set -euo pipefail
 
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
-SERVER_URL="${SERVER_URL:-http://192.168.0.10:8765}"
+SERVER_URL="${SERVER_URL:-http://127.0.0.1:8765}"
 AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
-REALM="SAMDOM.INEMMAC.EDU"
+REALM="${REALM:-AULA.COLEGIO.LOCAL}"
 
 [ -r /etc/aula-vigia/vigia.conf ] && source /etc/aula-vigia/vigia.conf 2>/dev/null || true
 [ -n "${VIGIA_URL:-}" ] && SERVER_URL="$VIGIA_URL"
@@ -96,8 +100,8 @@ from urllib.request import Request, urlopen
 
 cur_user = sys.argv[1]
 cur_uid = int(sys.argv[2] or "0")
-server_url = os.environ.get("SERVER_URL", "http://192.168.0.10:8765").rstrip("/")
-realm = os.environ.get("REALM", "SAMDOM.INEMMAC.EDU")
+server_url = os.environ.get("SERVER_URL", "http://127.0.0.1:8765").rstrip("/")
+realm = os.environ.get("REALM", "AULA.COLEGIO.LOCAL")
 eq_name = os.environ.get("EQ_NAME", "").split(".")[0].upper()
 
 raw = os.environ.get("GPO_JSON", "")
@@ -675,7 +679,7 @@ if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
                 apply_plasma_wallpaper(cur_uid, ugid, cur_user, uhome, wp_local, wp_hash)
 
         sr_list = rules.get("shared_resources") or []
-        print(f"[GPO-AD] Recursos compartidos recibidos de DC01: {len(sr_list)}")
+        print(f"[GPO-AD] Recursos compartidos recibidos del servidor: {len(sr_list)}")
         sync_shared_resources(cur_uid, ugid, cur_user, uhome, sr_list)
 else:
     print(f"[GPO-AD] Sin sesión de usuario >= 1000 activa (user={cur_user}, uid={cur_uid})")

@@ -1,0 +1,319 @@
+const api = cockpit.http(8765);
+const grid = document.getElementById("grid");
+const modeSelect = document.getElementById("mode-select");
+const colsSelect = document.getElementById("cols-select");
+const speakersBtn = document.getElementById("speakers-global-btn");
+const allowBtn = document.getElementById("allowlist-btn");
+const poweroffAllBtn = document.getElementById("poweroff-all-btn");
+
+const SVG_SPEAKER_ON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
+const SVG_SPEAKER_OFF = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`;
+const SVG_POWER = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>`;
+const POWEROFF_HELPER = "/usr/share/cockpit/aula-vigia/poweroff-auth.py";
+
+let toastTimer = null;
+function showToast(msg, isError = false) {
+  const el = document.getElementById("vigia-toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle("error", Boolean(isError));
+  el.classList.add("is-visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.classList.remove("is-visible"); }, 3800);
+}
+
+if (poweroffAllBtn) {
+  poweroffAllBtn.innerHTML = `${SVG_POWER}<span>Apagar todos</span>`;
+}
+
+let globalMuted = false;
+let serverIpHint = "";
+
+colsSelect.addEventListener("change", () => {
+  grid.className = `grid cols-${colsSelect.value}`;
+});
+
+modeSelect.addEventListener("change", async () => {
+  await api.post("/api/mode", JSON.stringify({ mode: modeSelect.value }), {
+    "Content-Type": "application/json"
+  });
+  refresh();
+});
+
+speakersBtn.addEventListener("click", async () => {
+  const nextMute = !globalMuted;
+  await api.post("/api/speakers", JSON.stringify({ mute: nextMute }), {
+    "Content-Type": "application/json"
+  });
+  refresh();
+});
+
+async function setHostMode(host, mode) {
+  await api.post("/api/host-mode", JSON.stringify({ host, mode }), {
+    "Content-Type": "application/json"
+  });
+  refresh();
+}
+
+async function setHostSpeakers(host, mute) {
+  await api.post("/api/host-speakers", JSON.stringify({ host, mute }), {
+    "Content-Type": "application/json"
+  });
+  refresh();
+}
+
+grid.addEventListener("click", (e) => {
+  const dotBtn = e.target.closest(".dot-btn");
+  if (dotBtn) {
+    setHostMode(dotBtn.dataset.host, dotBtn.dataset.mode);
+    return;
+  }
+  const spkBtn = e.target.closest(".spk-btn");
+  if (spkBtn) {
+    const curMuted = spkBtn.dataset.muted === "1";
+    setHostSpeakers(spkBtn.dataset.host, !curMuted);
+    return;
+  }
+  const pwrBtn = e.target.closest(".pwr-btn");
+  if (pwrBtn && !pwrBtn.disabled) {
+    openPoweroffModal(pwrBtn.dataset.host);
+  }
+});
+
+async function loadImage(host, ts) {
+  try {
+    const b64 = await api.request({
+      path: `/screens/${host}.jpg?t=${ts}`,
+      method: "GET",
+      body: "",
+      binary: true
+    });
+    const bytes = new Uint8Array(b64);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return `data:image/jpeg;base64,${btoa(bin)}`;
+  } catch {
+    return "";
+  }
+}
+
+function updateGlobalButton(muted) {
+  globalMuted = Boolean(muted);
+  speakersBtn.classList.toggle("muted", globalMuted);
+  speakersBtn.innerHTML = `${globalMuted ? SVG_SPEAKER_OFF : SVG_SPEAKER_ON}<span>${globalMuted ? "Activar parlantes" : "Silenciar parlantes"}</span>`;
+  speakersBtn.dataset.muted = globalMuted ? "1" : "0";
+}
+
+async function init() {
+  const cfg = JSON.parse(await api.get("/api/config"));
+  serverIpHint = cfg.server_ip || "";
+  document.getElementById("school-title").textContent = `${cfg.school} — Aula Vigía v2`;
+  modeSelect.value = cfg.mode;
+  updateGlobalButton(cfg.mute_speakers);
+  refresh();
+  setInterval(refresh, 4000);
+}
+
+async function refresh() {
+  const data = JSON.parse(await api.get("/api/grid"));
+  modeSelect.value = data.mode;
+  updateGlobalButton(data.mute_speakers);
+  const active = data.hosts.filter(h => h.online).length;
+  document.getElementById("stats").textContent = `${active} / ${data.hosts.length} activos`;
+
+  const cards = await Promise.all(data.hosts.map(async h => {
+    const src = h.online ? await loadImage(h.host, h.ts) : "";
+    const m = h.mode || data.mode;
+    const hMuted = Boolean(h.mute_speakers);
+    return `
+      <div class="card ${h.online ? "online" : ""} mode-${m}">
+        <div class="card-head">
+          <strong>${h.host}</strong>
+          <div class="host-dots" title="Modo individual para ${h.host}">
+            <button class="dot-btn green ${m === "normal" ? "active" : ""}" data-host="${h.host}" data-mode="normal" title="Clase Normal"></button>
+            <button class="dot-btn yellow ${m === "exam" ? "active" : ""}" data-host="${h.host}" data-mode="exam" title="Modo Evaluación"></button>
+            <button class="dot-btn red ${m === "attention" ? "active" : ""}" data-host="${h.host}" data-mode="attention" title="Atención al Tablero"></button>
+          </div>
+          <button type="button" class="spk-btn ${hMuted ? "muted" : ""}" data-host="${h.host}" data-muted="${hMuted ? "1" : "0"}" title="${hMuted ? "Activar parlantes" : "Silenciar parlantes"}">${hMuted ? SVG_SPEAKER_OFF : SVG_SPEAKER_ON}</button>
+          <button type="button" class="pwr-btn" data-host="${h.host}" ${h.online ? "" : "disabled"} title="${h.online ? `Apagar ${h.host}` : `${h.host} está apagado`}">${SVG_POWER}</button>
+          <span>${h.online ? (h.user || "En línea") : "Apagado"}</span>
+        </div>
+        <div class="screen">
+          ${src ? `<img src="${src}" alt="${h.host}">` : "Sin señal"}
+        </div>
+      </div>`;
+  }));
+  grid.innerHTML = cards.join("");
+}
+init();
+
+// --- Modal Sitios Evaluación (Lista Blanca Chrome) ---
+const modal = document.createElement("div");
+modal.id = "allowlist-modal";
+modal.className = "modal-backdrop";
+modal.innerHTML = `
+  <div class="modal-card">
+    <h3 class="modal-title">Sitios permitidos en Modo Evaluación</h3>
+    <p class="modal-desc">Escribe un dominio o enlace por línea (ej. <code>forms.gle</code>, <code>docs.google.com</code> o la IP local del servidor). El resto de internet quedará bloqueado en Chrome.</p>
+    <textarea id="allowlist-text" class="modal-textarea" rows="8"></textarea>
+    <div class="modal-actions">
+      <button type="button" id="allowlist-cancel" class="modal-btn">Cancelar</button>
+      <button type="button" id="allowlist-save" class="modal-btn primary">Guardar lista</button>
+    </div>
+  </div>
+`;
+document.body.appendChild(modal);
+
+allowBtn.addEventListener("click", async () => {
+  try {
+    const res = JSON.parse(await api.get("/api/allowlist"));
+    document.getElementById("allowlist-text").value = (res.urls || []).join("\n");
+  } catch {
+    document.getElementById("allowlist-text").value = serverIpHint || "";
+  }
+  modal.classList.add("is-open");
+});
+
+document.getElementById("allowlist-cancel").addEventListener("click", () => {
+  modal.classList.remove("is-open");
+});
+
+document.getElementById("allowlist-save").addEventListener("click", async () => {
+  const rawLines = document.getElementById("allowlist-text").value.split(/\r?\n/);
+  const urls = rawLines.map(s => s.trim()).filter(Boolean);
+  await api.post("/api/allowlist", JSON.stringify({ urls }), {
+    "Content-Type": "application/json"
+  });
+  modal.classList.remove("is-open");
+  showToast("Lista blanca de evaluación guardada.");
+});
+
+// --- Modal Apagado Remoto (Confirmación obligatoria con contraseña administrativa) ---
+let pendingPoweroffTarget = null;
+let cachedAdminUser = "";
+
+const powerModal = document.createElement("div");
+powerModal.id = "poweroff-modal";
+powerModal.className = "modal-backdrop";
+powerModal.innerHTML = `
+  <div class="modal-card modal-sm modal-danger">
+    <h3 id="poweroff-title" class="modal-title danger-title">Confirmar apagado</h3>
+    <p id="poweroff-desc" class="modal-desc"></p>
+    <label for="poweroff-pass" id="poweroff-user-label" class="modal-label">Contraseña administrativa:</label>
+    <input type="password" id="poweroff-pass" class="modal-input" autocomplete="current-password" placeholder="Escribe tu contraseña de administrador">
+    <div id="poweroff-error" class="modal-error"></div>
+    <div class="modal-actions">
+      <button type="button" id="poweroff-cancel" class="modal-btn">Cancelar</button>
+      <button type="button" id="poweroff-confirm" class="modal-btn danger">Confirmar apagado</button>
+    </div>
+  </div>
+`;
+document.body.appendChild(powerModal);
+
+const powerTitleEl = document.getElementById("poweroff-title");
+const powerDescEl = document.getElementById("poweroff-desc");
+const powerUserLabelEl = document.getElementById("poweroff-user-label");
+const powerPassEl = document.getElementById("poweroff-pass");
+const powerErrEl = document.getElementById("poweroff-error");
+const powerCancelBtn = document.getElementById("poweroff-cancel");
+const powerConfirmBtn = document.getElementById("poweroff-confirm");
+
+async function openPoweroffModal(target) {
+  pendingPoweroffTarget = target;
+  if (!cachedAdminUser) {
+    try {
+      const u = await cockpit.user();
+      cachedAdminUser = (u && u.name) ? u.name : "";
+    } catch {
+      cachedAdminUser = "";
+    }
+  }
+  const isAll = target === "ALL";
+  powerTitleEl.textContent = isAll ? "Apagar TODOS los equipos" : `Apagar equipo ${target}`;
+  powerDescEl.textContent = isAll
+    ? "Se enviará la orden de apagado a todos los equipos activos del laboratorio (se apagarán en ~5 segundos). Por seguridad, confirma nuevamente tu contraseña administrativa."
+    : `Se enviará la orden de apagado al equipo ${target} (se apagará en ~5 segundos). Por seguridad, confirma nuevamente tu contraseña administrativa.`;
+  powerUserLabelEl.textContent = cachedAdminUser
+    ? `Contraseña administrativa de "${cachedAdminUser}":`
+    : "Contraseña administrativa:";
+  powerPassEl.value = "";
+  powerErrEl.classList.remove("is-visible");
+  powerErrEl.textContent = "";
+  powerConfirmBtn.disabled = false;
+  powerConfirmBtn.textContent = "Confirmar apagado";
+  powerModal.classList.add("is-open");
+  setTimeout(() => powerPassEl.focus(), 30);
+}
+
+function closePoweroffModal() {
+  powerModal.classList.remove("is-open");
+  powerPassEl.value = "";
+  pendingPoweroffTarget = null;
+}
+
+async function submitPoweroff() {
+  if (!pendingPoweroffTarget) return;
+  const password = powerPassEl.value;
+  if (!password) {
+    powerErrEl.textContent = "Debes escribir la contraseña administrativa.";
+    powerErrEl.classList.add("is-visible");
+    powerPassEl.focus();
+    return;
+  }
+
+  const target = pendingPoweroffTarget;
+  powerErrEl.classList.remove("is-visible");
+  powerConfirmBtn.disabled = true;
+  powerConfirmBtn.textContent = "Verificando...";
+
+  try {
+    const args = ["python3", POWEROFF_HELPER, target];
+    if (cachedAdminUser) args.push(cachedAdminUser);
+    const proc = cockpit.spawn(args, { superuser: "require", err: "message" });
+    proc.input(`${password}\n`, false);
+    const out = await proc;
+    const res = JSON.parse(out.trim());
+    if (res && res.ok) {
+      closePoweroffModal();
+      const label = target === "ALL" ? "todos los equipos activos" : target;
+      showToast(`Orden de apagado enviada a ${label} (se apagará en ~5s).`);
+    } else {
+      powerErrEl.textContent = (res && res.error) ? res.error : "No se pudo autorizar el apagado.";
+      powerErrEl.classList.add("is-visible");
+      powerPassEl.value = "";
+      powerPassEl.focus();
+    }
+  } catch (err) {
+    let msg = "Contraseña administrativa incorrecta o sin acceso administrativo en Cockpit.";
+    if (err && typeof err.message === "string" && err.message.trim()) {
+      try {
+        const parsed = JSON.parse(err.message.trim());
+        if (parsed && parsed.error) msg = parsed.error;
+      } catch {
+        if (err.problem === "access-denied") {
+          msg = "Activa 'Acceso administrativo' arriba en Cockpit antes de apagar equipos.";
+        }
+      }
+    }
+    powerErrEl.textContent = msg;
+    powerErrEl.classList.add("is-visible");
+    powerPassEl.value = "";
+    powerPassEl.focus();
+  } finally {
+    powerConfirmBtn.disabled = false;
+    powerConfirmBtn.textContent = "Confirmar apagado";
+  }
+}
+
+poweroffAllBtn.addEventListener("click", () => openPoweroffModal("ALL"));
+powerCancelBtn.addEventListener("click", closePoweroffModal);
+powerConfirmBtn.addEventListener("click", submitPoweroff);
+powerPassEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    submitPoweroff();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closePoweroffModal();
+  }
+});

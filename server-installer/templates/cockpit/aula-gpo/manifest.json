@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "requires": {
+    "cockpit": "215"
+  },
+  "menu": {
+    "aula-gpo": {
+      "label": "Políticas AD (GPO)",
+      "path": "index.html",
+      "order": 25
+    }
+  }
+}

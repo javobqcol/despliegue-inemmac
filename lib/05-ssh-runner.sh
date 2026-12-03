@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Módulo 05: ejecución remota por SSH/SCP con salida en vivo, sudo -S y keep-alive
 
 _aula_run_auth_cmd() {

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Directivas de Grupo Linux (GPO)</title>
+  <link rel="stylesheet" href="style.css?v=7">
+  <script src="../base1/cockpit.js"></script>
+  <script src="app.js?v=7" defer></script>
+</head>
+<body>
+  <h1 id="gpo_page_title">Consola de Directivas de Grupo Linux</h1>
+  <div class="sub">Crea objetos GPO reutilizables y enlázalos a Unidades Organizativas, Grupos o Usuarios del dominio</div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Objetos GPO <button id="btn_new_gpo" class="sm" type="button">+ Nuevo GPO</button></h2>
+      <div id="gpo_list">Cargando...</div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>
+          <span>Editor de Directiva</span>
+          <div>
+            <button id="btn_del_gpo" class="danger sm" type="button">Eliminar GPO</button>
+            <button id="btn_save_gpo" class="sm" type="button">Guardar GPO</button>
+          </div>
+        </h2>
+        <div class="toolbar">
+          <div class="field">
+            <label for="gpo_name">Nombre del Objeto GPO</label>
+            <input type="text" id="gpo_name" placeholder="Ej: Recursos y Fondo 803">
+          </div>
+          <div class="field field-scope">
+            <label for="gpo_scope">Tipo de Directiva</label>
+            <select id="gpo_scope">
+              <option value="user">Configuración de Usuario</option>
+              <option value="machine">Configuración de Equipo</option>
+            </select>
+          </div>
+        </div>
+        <datalist id="wallpaper_datalist"></datalist>
+        <div id="rules_container"></div>
+      </div>
+
+      <div class="card">
+        <h2>Vínculos Activos (Precedencia: OU Padre &rarr; Grado &rarr; Curso &rarr; Usuario)</h2>
+        <div class="toolbar">
+          <div class="field">
+            <label for="link_type">Nivel</label>
+            <select id="link_type">
+              <option value="ou">Unidad Organizativa (OU)</option>
+              <option value="group">Curso / Grupo (601..803)</option>
+              <option value="user">Usuario específico</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="link_target">Destino en AD</label>
+            <select id="link_target"></select>
+          </div>
+          <div class="field">
+            <label for="link_gpo">Enlazar GPO</label>
+            <select id="link_gpo"></select>
+          </div>
+          <button id="btn_add_link" type="button">Vincular</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Destino en Active Directory</th>
+              <th>Objeto GPO Enlazado</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="links_body"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Inventario y Versiones de Equipos</span>
+          <button id="btn_refresh_inv" class="sec sm" type="button">Actualizar</button>
+        </h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Equipo</th>
+              <th>Versión Agente</th>
+              <th>Último Usuario / Modo</th>
+              <th>Última Sincronización</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="inventory_body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast">Cambios guardados</div>
+</body>
+</html>

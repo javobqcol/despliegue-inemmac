@@ -1,23 +1,52 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ==============================================================================
+# AULA LIBRE — ORQUESTADOR PRINCIPAL DE EQUIPOS DEL LABORATORIO
+# ==============================================================================
 set -euo pipefail
-
-# ==============================================================================
-# ORQUESTADOR PRINCIPAL AULA INEMMAC
-# ==============================================================================
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/lib"
 FILES_DIR="${SCRIPT_DIR}/files"
 
-USUARIO="${USUARIO:-estudiante}"
+# Valores por defecto genéricos (se sobreescriben al cargar aula.conf)
+SCHOOL_NAME="${SCHOOL_NAME:-Laboratorio de Informática}"
+LAB_SUBTITLE="${LAB_SUBTITLE:-Laboratorio de Tecnología e Informática}"
+DOMAIN="${DOMAIN:-aula.colegio.local}"
+REALM="${REALM:-}"
+DC_HOSTNAME="${DC_HOSTNAME:-dc01}"
+DC_FQDN="${DC_FQDN:-}"
+SERVER_IP="${SERVER_IP:-192.168.10.10}"
+API_PORT="${API_PORT:-8765}"
+SERVER_URL="${SERVER_URL:-}"
+HOST_PREFIX="${HOST_PREFIX:-LAB-}"
 EQUIPOS_TOTAL="${EQUIPOS_TOTAL:-25}"
-SERVER_URL="${SERVER_URL:-http://192.168.0.10:8765}"
-AGENTE_VER="${AGENTE_VER:-2.4-gpo}"
+USUARIO="${USUARIO:-estudiante}"
+TIMEZONE="${TIMEZONE:-America/Bogota}"
+KEYMAP_CONSOLE="${KEYMAP_CONSOLE:-la-latin1}"
+KEYMAP_X11="${KEYMAP_X11:-latam}"
+LOCALE="${LOCALE:-es_CO.UTF-8}"
+SDDM_THEME_ID="${SDDM_THEME_ID:-aula-libre}"
+AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
 
-[ -r "${SCRIPT_DIR}/aula.conf" ] && source "${SCRIPT_DIR}/aula.conf"
+if [ -r "${SCRIPT_DIR}/aula.conf" ]; then
+    # shellcheck source=/dev/null
+    source "${SCRIPT_DIR}/aula.conf"
+else
+    echo "AVISO: no existe '${SCRIPT_DIR}/aula.conf'. Usando valores genéricos por defecto." >&2
+    echo "       Copia 'aula.conf.example' a 'aula.conf' para configurar tu institución." >&2
+fi
 
-export SSH_USER="${SSH_USER:-$USUARIO}"
-export SERVER_URL AGENTE_VER
+DOMAIN="${DOMAIN,,}"
+REALM="${REALM:-${DOMAIN^^}}"
+DC_FQDN="${DC_FQDN:-${DC_HOSTNAME}.${DOMAIN}}"
+SERVER_URL="${SERVER_URL:-http://${SERVER_IP}:${API_PORT}}"
+SSH_USER="${SSH_USER:-$USUARIO}"
+
+export SCHOOL_NAME LAB_SUBTITLE DOMAIN REALM DC_HOSTNAME DC_FQDN \
+       SERVER_IP API_PORT SERVER_URL HOST_PREFIX EQUIPOS_TOTAL \
+       USUARIO SSH_USER TIMEZONE KEYMAP_CONSOLE KEYMAP_X11 LOCALE \
+       SDDM_THEME_ID AGENTE_VER
 
 for mod in \
     "00-config-ui.sh" \
@@ -43,7 +72,7 @@ gum style \
     --margin "1 2" \
     --padding "1 3" \
     --border-foreground 212 \
-    "CONSOLA DE ADMINISTRACIÓN DEL LABORATORIO (INEM MAC)" \
+    "CONSOLA DE ADMINISTRACIÓN — ${SCHOOL_NAME}" \
     "Usa ↑/↓ para moverte • Espacio o x para marcar • Enter para confirmar"
 
 ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
@@ -62,11 +91,12 @@ fi
 
 LISTA_EQUIPOS=()
 for i in $(seq -w 1 "$EQUIPOS_TOTAL"); do
-    LISTA_EQUIPOS+=("ARCH-$i")
+    LISTA_EQUIPOS+=("${HOST_PREFIX}${i}")
 done
 
+LAST_EQ=$(printf '%02d' "$EQUIPOS_TOTAL")
 OBJETIVOS_RAW=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
-    "TODOS (ARCH-01 a ARCH-${EQUIPOS_TOTAL})" \
+    "TODOS (${HOST_PREFIX}01 a ${HOST_PREFIX}${LAST_EQ})" \
     "${LISTA_EQUIPOS[@]}" || true)
 
 if [ -z "$OBJETIVOS_RAW" ]; then
@@ -82,6 +112,7 @@ fi
 
 RESUMEN_TAREAS=$(sed 's/^/  /' <<< "$ACCIONES")
 gum style --border normal --padding "0 2" --border-foreground 63 \
+    "Servidor: ${SERVER_URL} (${DOMAIN})" \
     "Tareas elegidas:" \
     "$RESUMEN_TAREAS" \
     "" \
@@ -105,6 +136,26 @@ TMP_BASE="/dev/shm"
 SCRIPT_FINAL=$(mktemp "${TMP_BASE}/aula_script.XXXXXX")
 chmod 0700 "$SCRIPT_FINAL"
 trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN' EXIT INT TERM
+
+# Inyectar configuración general de forma segura al inicio del script remoto
+{
+    printf '#!/usr/bin/env bash\n'
+    printf 'export SCHOOL_NAME=%q\n' "$SCHOOL_NAME"
+    printf 'export LAB_SUBTITLE=%q\n' "$LAB_SUBTITLE"
+    printf 'export DOMAIN=%q\n' "$DOMAIN"
+    printf 'export REALM=%q\n' "$REALM"
+    printf 'export DC_HOSTNAME=%q\n' "$DC_HOSTNAME"
+    printf 'export DC_FQDN=%q\n' "$DC_FQDN"
+    printf 'export SERVER_IP=%q\n' "$SERVER_IP"
+    printf 'export SERVER_URL=%q\n' "$SERVER_URL"
+    printf 'export HOST_PREFIX=%q\n' "$HOST_PREFIX"
+    printf 'export TIMEZONE=%q\n' "$TIMEZONE"
+    printf 'export KEYMAP_CONSOLE=%q\n' "$KEYMAP_CONSOLE"
+    printf 'export KEYMAP_X11=%q\n' "$KEYMAP_X11"
+    printf 'export LOCALE=%q\n' "$LOCALE"
+    printf 'export SDDM_THEME_ID=%q\n' "$SDDM_THEME_ID"
+    printf 'export AGENTE_VER=%q\n' "$AGENTE_VER"
+} > "$SCRIPT_FINAL"
 
 while IFS= read -r linea; do
     case "$linea" in

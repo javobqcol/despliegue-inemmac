@@ -1,22 +1,34 @@
 #!/usr/bin/env bash
-# Módulo 01: payload_base (teclado latam, SDDM Wayland, tema inemmac, wallpaper timer con backoff)
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Módulo 01: payload_base (zona horaria, teclado, SDDM Wayland, tema institucional configurable y wallpaper timer)
 
 payload_base() {
 cat << 'BASESCRIPT'
 set -e
 EQ_NAME=$(uname -n | cut -d. -f1)
-echo "[$EQ_NAME] Aplicando configuración base, teclado latam y SDDM (tema inemmac)..."
+SCHOOL_NAME="${SCHOOL_NAME:-Laboratorio de Informática}"
+LAB_SUBTITLE="${LAB_SUBTITLE:-Laboratorio de Tecnología e Informática}"
+DOMAIN="${DOMAIN:-aula.colegio.local}"
+REALM="${REALM:-${DOMAIN^^}}"
+DC_FQDN="${DC_FQDN:-dc01.${DOMAIN}}"
+TIMEZONE="${TIMEZONE:-America/Bogota}"
+KEYMAP_CONSOLE="${KEYMAP_CONSOLE:-la-latin1}"
+KEYMAP_X11="${KEYMAP_X11:-latam}"
+LOCALE="${LOCALE:-es_CO.UTF-8}"
+SDDM_THEME_ID="${SDDM_THEME_ID:-aula-libre}"
 
-timedatectl set-timezone America/Bogota 2>/dev/null || true
+echo "[$EQ_NAME] Aplicando configuración base, teclado (${KEYMAP_X11}) y SDDM (tema ${SDDM_THEME_ID})..."
+
+timedatectl set-timezone "$TIMEZONE" 2>/dev/null || true
 systemctl enable --now systemd-timesyncd 2>/dev/null || true
 
-localectl set-keymap la-latin1 2>/dev/null || true
-localectl set-x11-keymap latam 2>/dev/null || true
-localectl set-locale LANG=es_CO.UTF-8 2>/dev/null || true
+localectl set-keymap "$KEYMAP_CONSOLE" 2>/dev/null || true
+localectl set-x11-keymap "$KEYMAP_X11" 2>/dev/null || true
+localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 
 pacman -S --noconfirm --needed sddm sddm-kcm >/dev/null
 
-THEME_DIR="/usr/share/sddm/themes/inemmac"
+THEME_DIR="/usr/share/sddm/themes/${SDDM_THEME_ID}"
 BG_DIR="/usr/local/share/backgrounds"
 mkdir -p "$THEME_DIR" "$BG_DIR" /etc/sddm.conf.d
 
@@ -27,16 +39,16 @@ elif [ ! -f "$BG_DIR/sddm-login.jpg" ]; then
     echo "[$EQ_NAME] AVISO: no se encontró /tmp/sddm-login.jpg" >&2
 fi
 
-cat << 'EOF_META' > "$THEME_DIR/metadata.desktop"
+cat << EOF_META > "$THEME_DIR/metadata.desktop"
 [SddmGreeterTheme]
-Name=INEMMAC Aula
-Description=Tema institucional en español para laboratorio INEM MAC
+Name=${SCHOOL_NAME}
+Description=Tema institucional para laboratorio escolar
 Version=1.0
 Type=sddm-theme
 MainScript=Main.qml
 ConfigFile=theme.conf
 TranslationsDirectory=translations
-Theme-Id=inemmac
+Theme-Id=${SDDM_THEME_ID}
 Theme-API=2.0
 QtVersion=6
 EOF_META
@@ -46,6 +58,9 @@ cat << 'EOF_TCONF' > "$THEME_DIR/theme.conf"
 background=/usr/local/share/backgrounds/sddm-login.jpg
 type=image
 EOF_TCONF
+
+SCHOOL_QML=$(printf '%s' "$SCHOOL_NAME" | sed 's/\\/\\\\/g; s/"/\\"/g')
+SUBTITLE_QML=$(printf '%s' "$LAB_SUBTITLE" | sed 's/\\/\\\\/g; s/"/\\"/g')
 
 cat << 'EOF_QML' > "$THEME_DIR/Main.qml"
 import QtQuick
@@ -122,14 +137,14 @@ Rectangle {
             spacing: 12
 
             Text {
-                text: "INEM Miguel Antonio Caro"
+                text: "__SCHOOL_QML__"
                 color: "#38bdf8"
                 font.pixelSize: 18
                 font.bold: true
             }
 
             Text {
-                text: "Laboratorio de Tecnología e Informática"
+                text: "__SUBTITLE_QML__"
                 color: "#94a3b8"
                 font.pixelSize: 13
             }
@@ -140,7 +155,7 @@ Rectangle {
                 id: userField
                 width: parent.width
                 height: 42
-                placeholderText: "Usuario (ej. jvelez)"
+                placeholderText: "Usuario del dominio"
                 color: "#f8fafc"
                 placeholderTextColor: "#64748b"
                 font.pixelSize: 14
@@ -272,17 +287,18 @@ Rectangle {
     Component.onCompleted: userField.forceActiveFocus()
 }
 EOF_QML
+sed -i "s|__SCHOOL_QML__|${SCHOOL_QML}|g; s|__SUBTITLE_QML__|${SUBTITLE_QML}|g" "$THEME_DIR/Main.qml"
 
-rm -f /etc/sddm.conf.d/20-theme-maldives.conf /etc/sddm.conf.d/10-inemmac.conf
-cat << 'EOF_CONF' > /etc/sddm.conf.d/10-aula-login.conf
+rm -f /etc/sddm.conf.d/20-theme-maldives.conf
+cat << EOF_CONF > /etc/sddm.conf.d/10-aula-login.conf
 [General]
 DisplayServer=wayland
 
 [Wayland]
-CompositorCommand=env XKB_DEFAULT_LAYOUT=latam LANG=es_CO.UTF-8 kwin_wayland --drm --no-lockscreen
+CompositorCommand=env XKB_DEFAULT_LAYOUT=${KEYMAP_X11} LANG=${LOCALE} kwin_wayland --drm --no-lockscreen
 
 [Theme]
-Current=inemmac
+Current=${SDDM_THEME_ID}
 
 [Users]
 RememberLastUser=false
@@ -297,12 +313,22 @@ if [ -f "$BG_DIR/sddm-login.jpg" ]; then
     chmod 644 "$BG_DIR/.sddm-login-default.jpg"
 fi
 
+mkdir -p /etc/aula-gpo-ad
+cat << EOF_SDDM_ENV > /etc/aula-gpo-ad/sddm-sync.conf
+DC_FQDN="${DC_FQDN}"
+DOMAIN="${DOMAIN}"
+REALM="${REALM}"
+EOF_SDDM_ENV
+chmod 0644 /etc/aula-gpo-ad/sddm-sync.conf
+
 cat << 'EOF_SYNC_SH' > /usr/local/bin/aula-sddm-wallpaper.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
-DC_FQDN="dc01.samdom.inemmac.edu"
-REALM="SAMDOM.INEMMAC.EDU"
+DC_FQDN="dc01.aula.colegio.local"
+DOMAIN="aula.colegio.local"
+REALM="AULA.COLEGIO.LOCAL"
+[ -r /etc/aula-gpo-ad/sddm-sync.conf ] && source /etc/aula-gpo-ad/sddm-sync.conf
 SHARE_WP="//${DC_FQDN}/wallpaper"
 SHARE_SYSVOL="//${DC_FQDN}/sysvol"
 
@@ -366,7 +392,7 @@ fi
 rm -f "$BACKOFF_FILE"
 
 if mountpoint -q "$MNT_SYS"; then
-    POL_FILE="${MNT_SYS}/samdom.inemmac.edu/linux-policies/policies/01-optimizacion-hardware.json"
+    POL_FILE="${MNT_SYS}/${DOMAIN}/linux-policies/policies/01-optimizacion-hardware.json"
     if [ -r "$POL_FILE" ]; then
         eval "$(python3 - "$POL_FILE" << 'PYPOL' 2>/dev/null || true
 import json, shlex, sys
@@ -456,6 +482,6 @@ EOF_WP_TMR
 
 systemctl daemon-reload
 systemctl enable --now aula-sddm-wallpaper.timer
-echo "[$EQ_NAME] ✔ SDDM Wayland, teclado latam y tema INEMMAC desplegados."
+echo "[$EQ_NAME] ✔ SDDM Wayland, teclado (${KEYMAP_X11}) y tema '${SDDM_THEME_ID}' desplegados."
 BASESCRIPT
 }

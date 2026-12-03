@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Módulo 02: payload_gpo (PAM SDDM + kde-gpo-sync.py + XDG_CONFIG_DIRS + KWallet/Chrome)
 
 payload_gpo() {
 cat << 'GPOSCRIPT'
 set -e
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
+DOMAIN="${DOMAIN:-aula.colegio.local}"
+REALM="${REALM:-${DOMAIN^^}}"
+DC_FQDN="${DC_FQDN:-dc01.${DOMAIN}}"
 echo "[$EQ_NAME] Aplicando políticas KDE (GPO) y desactivando KWallet..."
 mkdir -p /etc/xdg /etc/skel/.var/app/com.google.Chrome/config /etc/opt/chrome/policies/managed
 find /etc/opt/chrome -type d -exec chmod 755 {} +
@@ -43,6 +47,13 @@ done
 install -dm755 /usr/local/bin /etc/profile.d /etc/kde-gpo /var/cache/kde-gpo /run/kde-gpo
 chmod 0750 /etc/kde-gpo
 chmod 0700 /var/cache/kde-gpo
+
+cat << EOF_KDEGPO_CONF > /etc/kde-gpo/gpo.conf
+LDAP_SERVER="${DC_FQDN}"
+DOMAIN="${DOMAIN}"
+REALM="${REALM}"
+EOF_KDEGPO_CONF
+chmod 0640 /etc/kde-gpo/gpo.conf
 
 if ! python3 -c "import ldap3, gssapi, cryptography" 2>/dev/null; then
   echo "[$EQ_NAME] Instalando dependencias Python para GPO LDAP..."

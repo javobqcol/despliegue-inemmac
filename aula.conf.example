@@ -1,0 +1,35 @@
+# ==============================================================================
+# Plantilla de configuración de Aula Libre (copiar a 'aula.conf' y personalizar)
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ==============================================================================
+
+# Identidad de la institución (aparece en la consola y en la pantalla de login SDDM)
+SCHOOL_NAME="Laboratorio de Informática"
+LAB_SUBTITLE="Laboratorio de Tecnología e Informática"
+SDDM_THEME_ID="aula-libre"
+
+# Dominio Active Directory y servidor principal
+DOMAIN="aula.colegio.local"
+REALM="AULA.COLEGIO.LOCAL"
+DC_HOSTNAME="dc01"
+DC_FQDN="dc01.aula.colegio.local"
+SERVER_IP="192.168.10.10"
+API_PORT="8765"
+SERVER_URL="http://192.168.10.10:8765"
+
+# Equipos clientes del laboratorio (ej. LAB-01 .. LAB-25)
+HOST_PREFIX="LAB-"
+EQUIPOS_TOTAL=25
+USUARIO="estudiante"
+
+# Usuario SSH con sudo en el servidor AD (para deploy-dc01.sh y backup-dc01.sh)
+DC_SSH_USER="admin"
+
+# Regionalización de los equipos clientes
+TIMEZONE="America/Bogota"
+KEYMAP_CONSOLE="la-latin1"
+KEYMAP_X11="latam"
+LOCALE="es_CO.UTF-8"
+
+# Versión reportada en el inventario de Cockpit
+AGENTE_VER="2.5-gpo"

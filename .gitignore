@@ -1,8 +1,10 @@
 *.orig
 backup_*/
+backups-dc01/
 review-instalador.txt
 __pycache__/
 *.pyc
 dc01-aula-vigia-gpo/
+aula.conf
 
 

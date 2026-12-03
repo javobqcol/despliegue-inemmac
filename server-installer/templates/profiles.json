@@ -1,0 +1,42 @@
+{
+  "normal": {
+    "label": "Clase Normal",
+    "usb_mount": true,
+    "browser_mode": "open",
+    "attention_lock": false,
+    "kiosk_restrictions": {
+      "action/lock_screen": false,
+      "action/switch_user": false,
+      "action/shell_access": true,
+      "run_command": true
+    }
+  },
+  "exam": {
+    "label": "Modo Evaluación",
+    "usb_mount": false,
+    "browser_mode": "restricted",
+    "attention_lock": false,
+    "kiosk_restrictions": {
+      "action/lock_screen": false,
+      "action/switch_user": false,
+      "action/shell_access": false,
+      "run_command": false
+    },
+    "allowed_sites": [],
+    "allowed_urls": [
+      "__SERVER_IP__"
+    ]
+  },
+  "attention": {
+    "label": "Atención al Tablero",
+    "usb_mount": false,
+    "browser_mode": "blocked",
+    "attention_lock": true,
+    "kiosk_restrictions": {
+      "action/lock_screen": false,
+      "action/switch_user": false,
+      "action/shell_access": false,
+      "run_command": false
+    }
+  }
+}

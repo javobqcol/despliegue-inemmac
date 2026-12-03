@@ -1,0 +1,9 @@
+{
+  "version": 0,
+  "menu": {
+    "index": {
+      "label": "Aula Vigía v2",
+      "order": 10
+    }
+  }
+}

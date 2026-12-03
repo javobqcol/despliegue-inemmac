@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 import datetime
 import fcntl
 import json
@@ -14,8 +15,27 @@ import syslog
 from pathlib import Path
 from ldap3 import Server, Connection, Tls, SASL, GSSAPI, SUBTREE
 
-LDAP_SERVER = "dc01.samdom.inemmac.edu"
-BASE_DN = "DC=samdom,DC=inemmac,DC=edu"
+CONF_FILE = Path("/etc/kde-gpo/gpo.conf")
+
+
+def _load_conf() -> dict[str, str]:
+    cfg: dict[str, str] = {}
+    if CONF_FILE.is_file():
+        for line in CONF_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                cfg[k.strip()] = v.strip().strip('"').strip("'")
+    return cfg
+
+
+_CFG = _load_conf()
+_FQDN = socket.getfqdn()
+_AUTO_DOMAIN = _FQDN.split(".", 1)[1].lower() if "." in _FQDN else "aula.colegio.local"
+DOMAIN = (_CFG.get("DOMAIN") or _AUTO_DOMAIN).strip().lower()
+REALM = (_CFG.get("REALM") or DOMAIN.upper()).strip().upper()
+LDAP_SERVER = (_CFG.get("LDAP_SERVER") or f"dc01.{DOMAIN}").strip()
+BASE_DN = ",".join(f"DC={part}" for part in DOMAIN.split(".") if part)
 POLICY_OU = f"OU=PoliticasLinux,{BASE_DN}"
 RUN_BASE = Path("/run/kde-gpo")
 CACHE_BASE = Path("/var/cache/kde-gpo")
@@ -23,11 +43,11 @@ LOCK_FILE = RUN_BASE / ".lock"
 SSH_KEY = "/etc/kde-gpo/report_ed25519"
 CCACHE_FILE = "/run/kde-gpo/krb5cc_machine"
 
-# Ruta opcional al certificado raíz de Samba AD para validación TLS estricta.
-# Si no existe, se recurre a ssl.CERT_NONE (red interna SAMDOM.INEMMAC.EDU).
+# Ruta opcional al certificado raíz del dominio para validación TLS estricta.
+# Si no existe, se recurre a ssl.CERT_NONE en red interna del laboratorio.
 DOMAIN_CA_PATHS = (
-    "/etc/kde-gpo/samdom-ca.pem",
-    "/etc/ssl/certs/samdom-ca.pem",
+    "/etc/kde-gpo/domain-ca.pem",
+    "/etc/ssl/certs/domain-ca.pem",
 )
 VALID_INI_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -87,7 +107,7 @@ def fetch_ldap_policies(username: str) -> list[dict]:
         return []
 
     host_short = socket.gethostname().split(".")[0].upper()
-    principal = f"{host_short}$@SAMDOM.INEMMAC.EDU"
+    principal = f"{host_short}$@{REALM}"
 
     os.environ["KRB5CCNAME"] = f"FILE:{CCACHE_FILE}"
     try:
