@@ -110,6 +110,31 @@ if command -v snapper >/dev/null 2>&1; then
     echo "[$EQ_NAME] ✔ Snapper desactivado y snapshots liberados."
 fi
 
+# Limpieza de servicios/scripts heredados que interfieren con GPO AD o bloquean pacman (db.lck)
+_LEGACY_FOUND=0
+for _lunit in sync-domain.service sync-domain.timer actualizacion-quincenal.timer actualizacion-quincenal.service; do
+    if [ -f "/etc/systemd/system/${_lunit}" ] || systemctl is-enabled "$_lunit" >/dev/null 2>&1; then
+        systemctl disable --now "$_lunit" 2>/dev/null || true
+        rm -f "/etc/systemd/system/${_lunit}"
+        _LEGACY_FOUND=1
+    fi
+done
+for _lfile in \
+    /etc/xdg/autostart/fondo-dominio.desktop \
+    /usr/local/bin/sync-domain.sh \
+    /usr/local/bin/actualizacion-quincenal.sh \
+    /usr/local/bin/aplicar-fondo-dominio.sh
+do
+    if [ -e "$_lfile" ]; then
+        rm -f "$_lfile"
+        _LEGACY_FOUND=1
+    fi
+done
+if [ "$_LEGACY_FOUND" = "1" ]; then
+    systemctl daemon-reload 2>/dev/null || true
+    echo "[$EQ_NAME] ✔ Servicios heredados (sync-domain, actualizacion-quincenal, fondo-dominio) eliminados."
+fi
+
 THEME_DIR="/usr/share/sddm/themes/${SDDM_THEME_ID}"
 BG_DIR="/usr/local/share/backgrounds"
 mkdir -p "$THEME_DIR" "$BG_DIR" /etc/sddm.conf.d
