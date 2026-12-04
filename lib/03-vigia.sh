@@ -13,7 +13,7 @@ pacman -S --noconfirm --needed spectacle imagemagick curl tk >/dev/null
 
 mkdir -p /etc/xdg /etc/polkit-1/rules.d /etc/opt/chrome/policies/managed /etc/aula-vigia
 find /etc/opt/chrome -type d -exec chmod 755 {} +
-chmod 0750 /etc/aula-vigia
+chmod 0755 /etc/aula-vigia
 if [ -f /tmp/aula.token ]; then
     install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
     rm -f /tmp/aula.token

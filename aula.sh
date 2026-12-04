@@ -198,7 +198,7 @@ while IFS= read -r linea; do
             cat << 'EOF_TOK_INST' >> "$SCRIPT_FINAL"
 if [ -f /tmp/aula.token ]; then
     mkdir -p /etc/aula-vigia
-    chmod 0750 /etc/aula-vigia
+    chmod 0755 /etc/aula-vigia
     install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
     rm -f /tmp/aula.token
     echo "[$(hostname -s)] ✔ Token de seguridad API (/etc/aula-vigia/token) instalado (0600 root:root)."

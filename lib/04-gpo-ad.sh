@@ -15,7 +15,7 @@ echo "[$EQ_NAME] Instalando sincronizador GPO AD (wallpaper, recursos SMB/NFS e 
 
 pacman -S --noconfirm --needed cifs-utils nfs-utils curl >/dev/null 2>&1 || true
 mkdir -p /etc/aula-gpo-ad /etc/aula-vigia /usr/local/share/backgrounds /run/aula-gpo-ad /run/aula-shares
-chmod 0750 /etc/aula-vigia
+chmod 0755 /etc/aula-vigia
 if [ -f /tmp/aula.token ]; then
     install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
     rm -f /tmp/aula.token
