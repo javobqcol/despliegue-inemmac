@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Wi-Fi 802.1X — Certificados EAP-TLS</title>
+  <link rel="stylesheet" href="style.css?v=1">
+  <script src="../base1/cockpit.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1 id="page_title">Wi-Fi 802.1X (EAP-TLS) — Certificados por Equipo</h1>
+      <span id="rad_badge" class="badge">Cargando...</span>
+    </div>
+    <div class="top-actions">
+      <button type="button" id="btn_refresh" class="btn sec">↻ Actualizar</button>
+    </div>
+  </header>
+
+  <div id="admin_banner" class="admin-notice is-hidden">
+    <p>Activa <strong>Acceso administrativo</strong> en la barra superior de Cockpit para gestionar la Autoridad Certificadora (PKI) de FreeRADIUS.</p>
+    <button type="button" id="btn_retry" class="btn sec sm">Reintentar</button>
+  </div>
+
+  <main id="main_content" class="layout">
+    <section class="card">
+      <h2>1. Autoridad Certificadora (CA) y Certificado del Servidor RADIUS</h2>
+      <div id="pki_status" class="status-grid"></div>
+      <div class="form-row">
+        <label>Organización (O)
+          <input type="text" id="pki_org" placeholder="Institución Educativa">
+        </label>
+        <label>CN del servidor RADIUS
+          <input type="text" id="pki_cn" placeholder="dc01.ad.colegio.lan">
+        </label>
+        <label>Vigencia CA y Servidor
+          <select id="pki_days">
+            <option value="3650" selected>10 años (3650 días — ideal aula Linux)</option>
+            <option value="1825">5 años (1825 días)</option>
+            <option value="800">~2 años (800 días — compatible iOS/Android)</option>
+          </select>
+        </label>
+      </div>
+      <div class="actions-bar">
+        <button type="button" id="btn_init_pki" class="btn primary">Inicializar / Renovar PKI completa (CA + Servidor + CRL)</button>
+        <span class="hint">Configura FreeRADIUS con <strong>EAP-TLS + PEAP en paralelo</strong> (tus equipos actuales siguen conectando mientras migras a certificados).</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Emitir Certificados de Clientes</h2>
+      <div class="split-2">
+        <div class="subcard">
+          <h3>Certificado individual (equipo, docente o celular)</h3>
+          <div class="form-row">
+            <label>Nombre (CN)
+              <input type="text" id="issue_cn" placeholder="Ej: ARCH-26 o docente-maria">
+            </label>
+            <label>Vigencia
+              <select id="issue_days">
+                <option value="3650" selected>10 años</option>
+                <option value="1825">5 años</option>
+                <option value="365">1 año</option>
+              </select>
+            </label>
+            <label>Clave para .p12 (opcional)
+              <input type="password" id="issue_p12_pass" placeholder="Vacío = sin clave">
+            </label>
+          </div>
+          <button type="button" id="btn_issue_one" class="btn primary">Emitir certificado</button>
+        </div>
+
+        <div class="subcard">
+          <h3>Emisión en lote para todo el laboratorio</h3>
+          <div class="form-row">
+            <label>Prefijo
+              <input type="text" id="batch_prefix" placeholder="LAB-">
+            </label>
+            <label>Cantidad
+              <input type="number" id="batch_total" min="1" max="200" value="25">
+            </label>
+            <label>Vigencia
+              <select id="batch_days">
+                <option value="3650" selected>10 años</option>
+                <option value="1825">5 años</option>
+              </select>
+            </label>
+          </div>
+          <button type="button" id="btn_issue_batch" class="btn success">⚡ Generar lote completo (solo faltantes)</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head-row">
+        <h2>3. Certificados Emitidos (<span id="cert_count">0</span>)</h2>
+        <span class="hint">Para desplegarlos automáticamente en los portátiles Linux usa <code>./wifi-eap-tls/deploy-wifi-tls.sh</code>.</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Equipo / Usuario (CN)</th>
+              <th>Serial</th>
+              <th>Vence</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="cert_tbody">
+            <tr><td colspan="5" class="empty">Cargando certificados...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js?v=1"></script>
+</body>
+</html>

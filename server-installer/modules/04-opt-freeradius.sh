@@ -83,6 +83,19 @@ EOF_CLIENT
     unset ap_secret
 
     chown -R freerad:freerad /etc/freeradius/3.0
+
+    # Instalar plugin Cockpit opcional "Wi-Fi 802.1X (Certificados EAP-TLS)" si existe Cockpit
+    if [ -d "${TEMPLATES_DIR}/cockpit/aula-wifi-tls" ]; then
+        ui_step "Instalando panel Cockpit opcional 'Wi-Fi 802.1X (Certificados EAP-TLS)'"
+        mkdir -p /usr/share/cockpit/aula-wifi-tls
+        local wf
+        for wf in index.html style.css app.js manifest.json; do
+            install -m 0644 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-wifi-tls/${wf}" "/usr/share/cockpit/aula-wifi-tls/${wf}"
+        done
+        install -m 0755 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-wifi-tls/backend.py" /usr/share/cockpit/aula-wifi-tls/backend.py
+        ui_ok "Panel Cockpit 'Wi-Fi 802.1X (Certificados)' instalado"
+    fi
+
     if ui_run "Validando configuración de FreeRADIUS (freeradius -CX)" freeradius -CX; then
         ui_run "Activando y reiniciando freeradius" bash -c "systemctl enable freeradius && systemctl restart freeradius"
         ui_ok "Módulo 4 completado: FreeRADIUS activo contra Samba AD"

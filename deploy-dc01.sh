@@ -26,6 +26,11 @@ REQUIRED_TPLS=(
     "cockpit/aula-gpo/style.css"
     "cockpit/aula-gpo/app.js"
     "cockpit/aula-gpo/backend.py"
+    "cockpit/aula-wifi-tls/index.html"
+    "cockpit/aula-wifi-tls/style.css"
+    "cockpit/aula-wifi-tls/app.js"
+    "cockpit/aula-wifi-tls/manifest.json"
+    "cockpit/aula-wifi-tls/backend.py"
 )
 
 for f in "${REQUIRED_TPLS[@]}"; do
@@ -57,11 +62,13 @@ trap 'rm -rf "$STAGE" "$TMP_TAR" "$TMP_SH"' EXIT
 mkdir -p \
     "${STAGE}/opt/aula-libre/server" \
     "${STAGE}/usr/share/cockpit/aula-vigia" \
-    "${STAGE}/usr/share/cockpit/aula-gpo"
+    "${STAGE}/usr/share/cockpit/aula-gpo" \
+    "${STAGE}/usr/share/cockpit/aula-wifi-tls"
 
 cp "${SRC_TPL}/vigia-server.py" "${STAGE}/opt/aula-libre/server/"
 cp "${SRC_TPL}/cockpit/aula-vigia/"{index.html,style.css,app.js,poweroff-auth.py} "${STAGE}/usr/share/cockpit/aula-vigia/"
 cp "${SRC_TPL}/cockpit/aula-gpo/"{index.html,style.css,app.js,backend.py} "${STAGE}/usr/share/cockpit/aula-gpo/"
+cp "${SRC_TPL}/cockpit/aula-wifi-tls/"{index.html,style.css,app.js,manifest.json,backend.py} "${STAGE}/usr/share/cockpit/aula-wifi-tls/"
 
 cat <<EOF_REMOTE > "$TMP_SH"
 #!/usr/bin/env bash
@@ -83,7 +90,14 @@ echo "[SERVER] Limpiando copias antiguas en /usr/local/share/cockpit..."
 rm -rf /usr/local/share/cockpit/aula-vigia /usr/local/share/cockpit/aula-gpo
 
 echo "[SERVER] Instalando archivos actualizados..."
-tar -C / --no-same-owner -xzf "${REMOTE_TAR}"
+if command -v freeradius >/dev/null 2>&1; then
+    tar -C / --no-same-owner -xzf "${REMOTE_TAR}"
+    chown -R root:root /usr/share/cockpit/aula-wifi-tls
+    chmod 0644 /usr/share/cockpit/aula-wifi-tls/{index.html,style.css,app.js,manifest.json}
+    chmod 0755 /usr/share/cockpit/aula-wifi-tls/backend.py
+else
+    tar -C / --no-same-owner --exclude='usr/share/cockpit/aula-wifi-tls*' -xzf "${REMOTE_TAR}"
+fi
 
 chown root:root \
     /opt/aula-libre/server/vigia-server.py \

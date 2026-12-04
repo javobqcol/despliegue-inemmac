@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "requires": {
+    "cockpit": "122"
+  },
+  "menu": {
+    "index": {
+      "label": "Wi-Fi 802.1X (Certificados)",
+      "order": 35
+    }
+  }
+}

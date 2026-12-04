@@ -64,6 +64,7 @@ PATHS=(
     /etc/systemd/system/aula-vigia.service
     /usr/share/cockpit/aula-vigia
     /usr/share/cockpit/aula-gpo
+    /usr/share/cockpit/aula-wifi-tls
     /srv/samba/wallpaper
     /etc/freeradius/3.0
     /etc/pihole/adlists.list
