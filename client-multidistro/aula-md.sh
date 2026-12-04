@@ -97,15 +97,16 @@ gum style \
 
 ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
     "0. Unir equipo al dominio Active Directory (sin AUR/yay)" \
-    "1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL)" \
+    "1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL, Gwenview, Okular)" \
     "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
     "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
     "4. Sincronizar GPO AD e inventario (Cockpit)" \
-    "5. Instalar clave SSH (ed25519) para conexión rápida" \
-    "6. Sincronizar token de seguridad API (X-Aula-Token)" \
-    "7. Actualizar paquetes del sistema (pacman / dnf / apt)" \
-    "8. Reiniciar equipos seleccionados" \
-    "9. Apagar equipos seleccionados" || true)
+    "5. Limpiar bloatware (Akonadi/KMail/extras) + suite escolar (LibreOffice, Krita, Chrome)" \
+    "6. Instalar clave SSH (ed25519) para conexión rápida" \
+    "7. Sincronizar token de seguridad API (X-Aula-Token)" \
+    "8. Actualizar paquetes del sistema (pacman / dnf / apt)" \
+    "9. Reiniciar equipos seleccionados" \
+    "10. Apagar equipos seleccionados" || true)
 
 if [ -z "$ACCIONES" ]; then
     gum style --foreground 196 "No seleccionaste ninguna tarea. Saliendo."
@@ -163,8 +164,8 @@ if ! gum confirm "¿Confirmas ejecutar estas tareas en los equipos seleccionados
     exit 0
 fi
 
-# Si eligió sincronizar token API (6.) y no existe ../aula.token localmente, obtenerlo/generarlo desde el servidor
-if grep -q "^6\." <<< "$ACCIONES" && [ ! -s "${REPO_ROOT}/aula.token" ]; then
+# Si eligió sincronizar token API (7.) y no existe ../aula.token localmente, obtenerlo/generarlo desde el servidor
+if grep -q "^7\." <<< "$ACCIONES" && [ ! -s "${REPO_ROOT}/aula.token" ]; then
     echo ""
     echo "▶ No se encontró '${REPO_ROOT}/aula.token' localmente."
     if gum confirm "¿Deseas obtener (o generar si no existe) /etc/aula-vigia/token desde ${DC_SSH_USER}@${SERVER_IP}?"; then
@@ -259,8 +260,9 @@ while IFS= read -r linea; do
         2.*) payload_gpo >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         3.*) payload_vigia >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         4.*) payload_gpo_ad >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        5.*) INSTALL_SSH_KEY=1 ;;
-        6.*)
+        5.*) echo 'aula_debloat_and_school_apps' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        6.*) INSTALL_SSH_KEY=1 ;;
+        7.*)
             cat << 'EOF_TOK_INST' >> "$SCRIPT_FINAL"
 _HSHORT=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
 if [ -f /tmp/aula.token ]; then
@@ -279,9 +281,9 @@ fi
 EOF_TOK_INST
             HAS_REMOTE_PAYLOAD=1
             ;;
-        7.*) echo 'aula_pkg_upgrade' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        8.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        9.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        8.*) echo 'aula_pkg_upgrade' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        9.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        10.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
     esac
 done <<< "$ACCIONES"
 

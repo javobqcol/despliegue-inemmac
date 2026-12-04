@@ -43,7 +43,7 @@ localectl set-keymap "$KEYMAP_CONSOLE" 2>/dev/null || true
 localectl set-x11-keymap "$KEYMAP_X11" 2>/dev/null || true
 localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 
-pacman -S --noconfirm --needed sddm sddm-kcm avahi nss-mdns earlyoom ethtool >/dev/null
+pacman -S --noconfirm --needed sddm sddm-kcm avahi nss-mdns earlyoom ethtool gwenview okular >/dev/null
 if [ -f /etc/nsswitch.conf ] && ! grep -qE '^hosts:.*mdns(_minimal|4_minimal)' /etc/nsswitch.conf; then
     sed -i -E 's/^hosts:[[:space:]]*mymachines[[:space:]]+/hosts: mymachines mdns_minimal [NOTFOUND=return] /; t; s/^hosts:[[:space:]]*files[[:space:]]+/hosts: files mdns_minimal [NOTFOUND=return] /' /etc/nsswitch.conf
 fi

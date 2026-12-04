@@ -43,7 +43,7 @@ localectl set-keymap "$KEYMAP_CONSOLE" 2>/dev/null || true
 localectl set-x11-keymap "$KEYMAP_X11" 2>/dev/null || true
 localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 
-aula_pkg_install sddm avahi earlyoom ethtool
+aula_pkg_install sddm avahi earlyoom ethtool gwenview okular
 aula_configure_nss_mdns
 systemctl enable --now avahi-daemon.service 2>/dev/null || true
 

@@ -52,6 +52,9 @@ aula_pkg_install() {
                     ldap)        pkgs+=(python-ldap3 python-gssapi python-cryptography) ;;
                     shares)      pkgs+=(cifs-utils nfs-utils) ;;
                     ad_join)     pkgs+=(samba krb5 sssd openldap cyrus-sasl-gssapi) ;;
+                    gwenview)    pkgs+=(gwenview) ;;
+                    okular)      pkgs+=(okular) ;;
+                    school_apps) pkgs+=(konsole dolphin gwenview okular krita libreoffice-fresh libreoffice-fresh-es flatpak) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
@@ -68,6 +71,9 @@ aula_pkg_install() {
                     ldap)        pkgs+=(python3-ldap3 python3-gssapi python3-cryptography) ;;
                     shares)      pkgs+=(cifs-utils nfs-utils) ;;
                     ad_join)     pkgs+=(samba-common-tools krb5-workstation sssd sssd-ad sssd-tools oddjob oddjob-mkhomedir authselect) ;;
+                    gwenview)    pkgs+=(gwenview) ;;
+                    okular)      pkgs+=(okular) ;;
+                    school_apps) pkgs+=(konsole dolphin gwenview okular krita libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-langpack-es flatpak) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
@@ -84,6 +90,9 @@ aula_pkg_install() {
                     ldap)        pkgs+=(python3-ldap3 python3-gssapi python3-cryptography) ;;
                     shares)      pkgs+=(cifs-utils nfs-common) ;;
                     ad_join)     pkgs+=(samba-common-bin krb5-user sssd sssd-ad sssd-tools libpam-sss libnss-sss) ;;
+                    gwenview)    pkgs+=(gwenview) ;;
+                    okular)      pkgs+=(okular) ;;
+                    school_apps) pkgs+=(konsole dolphin gwenview okular krita libreoffice libreoffice-l10n-es flatpak) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
@@ -136,6 +145,59 @@ aula_configure_nss_mdns() {
         [ "$AULA_PKG_MGR" = "pacman" ] && mod_name="mdns_minimal"
         sed -i -E "s/^hosts:[[:space:]]*mymachines[[:space:]]+/hosts: mymachines ${mod_name} [NOTFOUND=return] /; t; s/^hosts:[[:space:]]*files[[:space:]]+/hosts: files ${mod_name} [NOTFOUND=return] /" /etc/nsswitch.conf
     fi
+}
+
+# Limpieza de bloatware (Akonadi/KMail/juegos/chat/torrents) + suite escolar mínima
+aula_debloat_and_school_apps() {
+    local h
+    h=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
+    echo "[$h] === Limpiando bloatware (Akonadi/KDE PIM/extras) e instalando suite escolar ==="
+
+    case "$AULA_PKG_MGR" in
+        dnf)
+            # Eliminar Akonadi (ahorra ~300 MB RAM + MariaDB por usuario) y apps innecesarias en aula
+            dnf remove -y --noautoremove \
+                'akonadi*' 'kmail*' 'korganizer*' 'kaddressbook*' 'kontact*' 'akregator*' 'merkuro*' \
+                'kdepim*' neochat elisa-player dragon kamoso ktorrent krdc krfb \
+                kmahjongg kmines kpat skanpage plasma-welcome mediawriter \
+                kcolorchooser kmag kmousetool kmouth >/dev/null 2>&1 || true
+            dnf autoremove -y >/dev/null 2>&1 || true
+            ;;
+        apt)
+            DEBIAN_FRONTEND=noninteractive apt-get purge -y \
+                'akonadi*' 'kmail*' 'korganizer*' 'kaddressbook*' 'kontact*' 'akregator*' \
+                neochat elisa dragonplayer kamoso ktorrent krdc krfb \
+                kmahjongg kmines kpat skanpage >/dev/null 2>&1 || true
+            DEBIAN_FRONTEND=noninteractive apt-get autoremove -y >/dev/null 2>&1 || true
+            ;;
+        pacman)
+            local -a rem=()
+            local pkg
+            for pkg in akonadi kmail korganizer kaddressbook kontact akregator merkuro neochat elisa dragon kamoso ktorrent krdc krfb kmahjongg kmines kpat; do
+                pacman -Qq "$pkg" >/dev/null 2>&1 && rem+=("$pkg")
+            done
+            [ "${#rem[@]}" -gt 0 ] && pacman -Rns --noconfirm "${rem[@]}" >/dev/null 2>&1 || true
+            ;;
+    esac
+
+    # Desactivar inicio automático de Akonadi si quedara algún remanente
+    rm -f /etc/xdg/autostart/org.kde.kalendarac.desktop /etc/xdg/autostart/akonadi*.desktop 2>/dev/null || true
+
+    echo "[$h] Instalando suite escolar mínima (Konsole, Dolphin, Gwenview, Okular, LibreOffice, Krita)..."
+    aula_pkg_install school_apps
+
+    # Google Chrome vía Flatpak (si no está instalado nativamente ni por Flatpak)
+    if ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then
+        if command -v flatpak >/dev/null 2>&1; then
+            flatpak remote-add --if-not-exists --system flathub https://flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+            if ! flatpak info --system com.google.Chrome >/dev/null 2>&1; then
+                echo "[$h] Instalando Google Chrome (Flatpak)..."
+                flatpak install -y --system flathub com.google.Chrome >/dev/null 2>&1 || echo "[$h] AVISO: no se pudo instalar Chrome Flatpak (revisa salida a flathub.org)."
+            fi
+        fi
+    fi
+
+    echo "[$h] ✔ Equipo limpio (sin Akonadi/bloatware) y con suite escolar lista."
 }
 EOF_PKG_HELPERS
 }
