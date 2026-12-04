@@ -95,6 +95,21 @@ EARLYOOM_ARGS="-r 60 -m 5 -s 10 --avoid '(^|/)(systemd|sshd|sssd|plasmashell|kwi
 EOF_EARLYOOM
 systemctl enable --now earlyoom.service 2>/dev/null || true
 
+# Snapper Seek & Destroy: apagar snapshots automáticos y liberar espacio en discos de 100 GB (sin tocar fstab)
+if command -v snapper >/dev/null 2>&1; then
+    systemctl disable --now snapper-timeline.timer snapper-cleanup.timer snapper-boot.timer 2>/dev/null || true
+    for _scfg in $(snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 && $1!="" {print $1}'); do
+        snapper -c "$_scfg" set-config TIMELINE_CREATE=no NUMBER_CLEANUP=no TIMELINE_CLEANUP=no 2>/dev/null || true
+        _sids=$(snapper -c "$_scfg" --csvout list 2>/dev/null | awk -F, 'NR>1 && $3 != "0" && $3 ~ /^[0-9]+$/ {print $3}')
+        if [ -n "$_sids" ]; then
+            # shellcheck disable=SC2086
+            snapper -c "$_scfg" delete --sync $_sids 2>/dev/null || true
+        fi
+        snapper -c "$_scfg" delete-config 2>/dev/null || true
+    done
+    echo "[$EQ_NAME] ✔ Snapper desactivado y snapshots liberados."
+fi
+
 THEME_DIR="/usr/share/sddm/themes/${SDDM_THEME_ID}"
 BG_DIR="/usr/local/share/backgrounds"
 mkdir -p "$THEME_DIR" "$BG_DIR" /etc/sddm.conf.d
