@@ -64,28 +64,28 @@ from pathlib import Path
 user, gid = sys.argv[1], int(sys.argv[2])
 rules = (json.loads(os.environ.get("PAM_JSON") or "{}") or {}).get("rules") or {}
 action_map = {
-    "kiosk_unlocked_desktop": "plasma/plasmashell/unlockedDesktop=false",
-    "kiosk_configure_locked": "plasma/allow_configure_when_locked=false",
-    "kiosk_config_desktop": "action/configdesktop=false",
-    "kiosk_menuedit": "action/menuedit=false",
-    "kiosk_movable_toolbars": "movable_toolbars=false",
-    "kiosk_editable_toolbars": "editable_toolbars=false",
-    "kiosk_config_toolbars": "action/options_configure_toolbars=false",
-    "kiosk_config_keybinding": "action/options_configure_keybinding=false",
-    "kiosk_show_menubar": "action/options_show_menubar=false",
-    "kiosk_run_command": "action/run_command=false",
-    "kiosk_shell_access": "action/shell_access=false",
-    "kiosk_lock_screen": "lock_screen=false",
-    "kiosk_user_switching": "user_switching=false",
-    "kiosk_start_new_session": "start_new_session=false",
+    "kiosk_unlocked_desktop": ["plasma/plasmashell/unlockedDesktop[$i]=false"],
+    "kiosk_configure_locked": ["plasma/allow_configure_when_locked[$i]=false"],
+    "kiosk_config_desktop": ["action/configdesktop[$i]=false", "action/options_configure[$i]=false"],
+    "kiosk_menuedit": ["action/menuedit[$i]=false"],
+    "kiosk_movable_toolbars": ["movable_toolbars[$i]=false"],
+    "kiosk_editable_toolbars": ["editable_toolbars[$i]=false"],
+    "kiosk_config_toolbars": ["action/options_configure_toolbars[$i]=false"],
+    "kiosk_config_keybinding": ["action/options_configure_keybinding[$i]=false"],
+    "kiosk_show_menubar": ["action/options_show_menubar[$i]=false"],
+    "kiosk_run_command": ["action/run_command[$i]=false", "run_command[$i]=false"],
+    "kiosk_shell_access": ["action/shell_access[$i]=false", "shell_access[$i]=false"],
+    "kiosk_lock_screen": ["action/lock_screen[$i]=false", "lock_screen[$i]=false"],
+    "kiosk_user_switching": ["action/switch_user[$i]=false", "switch_user[$i]=false", "user_switching[$i]=false"],
+    "kiosk_start_new_session": ["action/start_new_session[$i]=false", "start_new_session[$i]=false"],
 }
 kcm_map = {
-    "kcm_networkmanagement": "kcm_networkmanagement.desktop=false",
-    "kcm_kscreen": "kcm_kscreen.desktop=false",
-    "kcm_powerdevil": "kcm_powerdevilprofilesconfig.desktop=false",
-    "kcm_users": "kcm_users.desktop=false",
-    "kcm_keys": "kcm_keys.desktop=false",
-    "kcm_autostart": "kcm_autostart.desktop=false",
+    "kcm_networkmanagement": ["kcm_networkmanagement[$i]=false", "kcm_networkmanagement.desktop[$i]=false"],
+    "kcm_kscreen": ["kcm_kscreen[$i]=false", "kcm_kscreen.desktop[$i]=false"],
+    "kcm_powerdevil": ["kcm_powerdevilprofilesconfig[$i]=false", "kcm_powerdevilprofilesconfig.desktop[$i]=false"],
+    "kcm_users": ["kcm_users[$i]=false", "kcm_users.desktop[$i]=false"],
+    "kcm_keys": ["kcm_keys[$i]=false", "kcm_keys.desktop[$i]=false"],
+    "kcm_autostart": ["kcm_autostart[$i]=false", "kcm_autostart.desktop[$i]=false"],
 }
 base = Path("/run/aula-gpo-ad/xdg")
 base.mkdir(parents=True, exist_ok=True)
@@ -94,17 +94,18 @@ udir = base / user
 udir.mkdir(parents=True, exist_ok=True)
 os.chown(udir, 0, gid)
 os.chmod(udir, 0o750)
-actions = [v for k, v in action_map.items() if rules.get(k) is True]
-kcms = [v for k, v in kcm_map.items() if rules.get(k) is True]
+actions = [item for k, items in action_map.items() if rules.get(k) is True for item in items]
+kcms = [item for k, items in kcm_map.items() if rules.get(k) is True for item in items]
 target = udir / "kdeglobals"
 if actions or kcms:
     lines = []
     if actions:
-        lines.append("[KDE Action Restrictions][$i]")
+        # Inmutabilidad por clave ([$i] en cada clave) para no bloquear capas superiores como /run/kde-gpo/$USER
+        lines.append("[KDE Action Restrictions]")
         lines.extend(actions)
         lines.append("")
     if kcms:
-        lines.append("[KDE Control Module Restrictions][$i]")
+        lines.append("[KDE Control Module Restrictions]")
         lines.extend(kcms)
         lines.append("")
     target.write_text("\n".join(lines), encoding="utf-8")
@@ -715,28 +716,28 @@ def sync_shared_resources(uid: int, gid: int, username: str, uhome: str, shared_
 # --- 4b. Reglas KDE Plasma 6 Kiosk y KCM (desde Cockpit GPO) ---
 def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) -> None:
     action_map = {
-        "kiosk_unlocked_desktop": "plasma/plasmashell/unlockedDesktop=false",
-        "kiosk_configure_locked": "plasma/allow_configure_when_locked=false",
-        "kiosk_config_desktop": "action/configdesktop=false",
-        "kiosk_menuedit": "action/menuedit=false",
-        "kiosk_movable_toolbars": "movable_toolbars=false",
-        "kiosk_editable_toolbars": "editable_toolbars=false",
-        "kiosk_config_toolbars": "action/options_configure_toolbars=false",
-        "kiosk_config_keybinding": "action/options_configure_keybinding=false",
-        "kiosk_show_menubar": "action/options_show_menubar=false",
-        "kiosk_run_command": "action/run_command=false",
-        "kiosk_shell_access": "action/shell_access=false",
-        "kiosk_lock_screen": "lock_screen=false",
-        "kiosk_user_switching": "user_switching=false",
-        "kiosk_start_new_session": "start_new_session=false",
+        "kiosk_unlocked_desktop": ["plasma/plasmashell/unlockedDesktop[$i]=false"],
+        "kiosk_configure_locked": ["plasma/allow_configure_when_locked[$i]=false"],
+        "kiosk_config_desktop": ["action/configdesktop[$i]=false", "action/options_configure[$i]=false"],
+        "kiosk_menuedit": ["action/menuedit[$i]=false"],
+        "kiosk_movable_toolbars": ["movable_toolbars[$i]=false"],
+        "kiosk_editable_toolbars": ["editable_toolbars[$i]=false"],
+        "kiosk_config_toolbars": ["action/options_configure_toolbars[$i]=false"],
+        "kiosk_config_keybinding": ["action/options_configure_keybinding[$i]=false"],
+        "kiosk_show_menubar": ["action/options_show_menubar[$i]=false"],
+        "kiosk_run_command": ["action/run_command[$i]=false", "run_command[$i]=false"],
+        "kiosk_shell_access": ["action/shell_access[$i]=false", "shell_access[$i]=false"],
+        "kiosk_lock_screen": ["action/lock_screen[$i]=false", "lock_screen[$i]=false"],
+        "kiosk_user_switching": ["action/switch_user[$i]=false", "switch_user[$i]=false", "user_switching[$i]=false"],
+        "kiosk_start_new_session": ["action/start_new_session[$i]=false", "start_new_session[$i]=false"],
     }
     kcm_map = {
-        "kcm_networkmanagement": "kcm_networkmanagement.desktop=false",
-        "kcm_kscreen": "kcm_kscreen.desktop=false",
-        "kcm_powerdevil": "kcm_powerdevilprofilesconfig.desktop=false",
-        "kcm_users": "kcm_users.desktop=false",
-        "kcm_keys": "kcm_keys.desktop=false",
-        "kcm_autostart": "kcm_autostart.desktop=false",
+        "kcm_networkmanagement": ["kcm_networkmanagement[$i]=false", "kcm_networkmanagement.desktop[$i]=false"],
+        "kcm_kscreen": ["kcm_kscreen[$i]=false", "kcm_kscreen.desktop[$i]=false"],
+        "kcm_powerdevil": ["kcm_powerdevilprofilesconfig[$i]=false", "kcm_powerdevilprofilesconfig.desktop[$i]=false"],
+        "kcm_users": ["kcm_users[$i]=false", "kcm_users.desktop[$i]=false"],
+        "kcm_keys": ["kcm_keys[$i]=false", "kcm_keys.desktop[$i]=false"],
+        "kcm_autostart": ["kcm_autostart[$i]=false", "kcm_autostart.desktop[$i]=false"],
     }
     base = Path("/run/aula-gpo-ad/xdg")
     base.mkdir(parents=True, exist_ok=True)
@@ -745,17 +746,18 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
     udir.mkdir(parents=True, exist_ok=True)
     os.chown(udir, 0, gid)
     os.chmod(udir, 0o750)
-    actions = [v for k, v in action_map.items() if rules_dict.get(k) is True]
-    kcms = [v for k, v in kcm_map.items() if rules_dict.get(k) is True]
+    actions = [item for k, items in action_map.items() if rules_dict.get(k) is True for item in items]
+    kcms = [item for k, items in kcm_map.items() if rules_dict.get(k) is True for item in items]
     target = udir / "kdeglobals"
     if actions or kcms:
         lines = []
         if actions:
-            lines.append("[KDE Action Restrictions][$i]")
+            # Inmutabilidad por clave ([$i] por clave) para coexistir con /run/kde-gpo/$USER sin bloquearlo
+            lines.append("[KDE Action Restrictions]")
             lines.extend(actions)
             lines.append("")
         if kcms:
-            lines.append("[KDE Control Module Restrictions][$i]")
+            lines.append("[KDE Control Module Restrictions]")
             lines.extend(kcms)
             lines.append("")
         new_txt = "\n".join(lines)

@@ -81,14 +81,19 @@ if [ -f /etc/pam.d/sddm ]; then
 fi
 
 cat << 'EOF_XDG' > /etc/profile.d/kde-gpo.sh
-export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:/run/aula-gpo-ad/xdg/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
+case ":${XDG_CONFIG_DIRS:-/etc/xdg}:" in
+    *":/run/aula-gpo-ad/xdg/$USER:"*) ;;
+    *) export XDG_CONFIG_DIRS="/run/aula-gpo-ad/xdg/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}" ;;
+esac
+case ":${XDG_CONFIG_DIRS:-/etc/xdg}:" in
+    *":/run/kde-gpo/$USER:"*) ;;
+    *) export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}" ;;
+esac
 EOF_XDG
 chmod 0644 /etc/profile.d/kde-gpo.sh
 
 install -dm755 /etc/xdg/plasma-workspace/env
-cat << 'EOF_PLASMA_XDG' > /etc/xdg/plasma-workspace/env/kde-gpo.sh
-export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:/run/aula-gpo-ad/xdg/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
-EOF_PLASMA_XDG
+cp -f /etc/profile.d/kde-gpo.sh /etc/xdg/plasma-workspace/env/kde-gpo.sh
 chmod 0644 /etc/xdg/plasma-workspace/env/kde-gpo.sh
 
 echo "[$EQ_NAME] ✔ Políticas KDE y bloqueo de KWallet aplicados."
