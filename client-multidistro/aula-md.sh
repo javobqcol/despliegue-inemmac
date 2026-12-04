@@ -166,15 +166,21 @@ if grep -q "^6\." <<< "$ACCIONES" && [ ! -s "${REPO_ROOT}/aula.token" ]; then
     echo ""
     echo "▶ No se encontró '${REPO_ROOT}/aula.token' localmente."
     if gum confirm "¿Deseas obtener (o generar si no existe) /etc/aula-vigia/token desde ${DC_SSH_USER}@${SERVER_IP}?"; then
-        TOK_VAL=$(ssh -t -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+        echo "▶ Conectando a ${DC_SSH_USER}@${SERVER_IP} (te pedirá contraseña SSH y sudo del servidor)..."
+        REM_TOK="/tmp/aula_tok_dl_$$.tmp"
+        if ssh -t -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
             "${DC_SSH_USER}@${SERVER_IP}" \
-            "sudo bash -c 'mkdir -p /etc/aula-vigia && chmod 0750 /etc/aula-vigia; [ -s /etc/aula-vigia/token ] || (python3 -c \"import secrets; print(secrets.token_hex(24))\" > /etc/aula-vigia/token && chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token); cat /etc/aula-vigia/token'" \
-            | tr -d '\r' | tail -n1 | tr -d '[:space:]')
-        if [ -n "$TOK_VAL" ]; then
-            printf '%s\n' "$TOK_VAL" > "${REPO_ROOT}/aula.token"
+            "sudo bash -c 'mkdir -p /etc/aula-vigia && chmod 0750 /etc/aula-vigia; [ -s /etc/aula-vigia/token ] || (python3 -c \"import secrets; print(secrets.token_hex(24))\" > /etc/aula-vigia/token && chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token); install -m 0600 -o ${DC_SSH_USER} -g ${DC_SSH_USER} /etc/aula-vigia/token ${REM_TOK}'" \
+            && scp -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+                "${DC_SSH_USER}@${SERVER_IP}:${REM_TOK}" "${REPO_ROOT}/aula.token"; then
+            ssh -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+                "${DC_SSH_USER}@${SERVER_IP}" "rm -f '${REM_TOK}'" >/dev/null 2>&1 || true
             chmod 0600 "${REPO_ROOT}/aula.token"
             echo "✔ Token guardado en '${REPO_ROOT}/aula.token' (permisos 0600, ignorado en Git)."
         else
+            ssh -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+                "${DC_SSH_USER}@${SERVER_IP}" "rm -f '${REM_TOK}'" >/dev/null 2>&1 || true
+            rm -f "${REPO_ROOT}/aula.token"
             echo "✘ No se pudo obtener el token desde el servidor. Cancelando." >&2
             exit 1
         fi
