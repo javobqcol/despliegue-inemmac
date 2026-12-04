@@ -23,6 +23,17 @@ const TREE_BY_SCOPE = {
           defaultPath: "sddm-login.jpg",
           isWallpaper: true
         },
+        {
+          key: "lockscreen_wallpaper",
+          code: "kscreenlockerrc:Image",
+          title: "Fondo de pantalla de bloqueo (Lock Screen)",
+          desc: "Aplica una imagen de /srv/samba/wallpaper a la pantalla de bloqueo de KDE Plasma",
+          pathKey: "lockscreen_wallpaper_path",
+          pathLabel: "Imagen en /srv/samba/wallpaper",
+          pathPlaceholder: "sddm-login.jpg",
+          defaultPath: "sddm-login.jpg",
+          isWallpaper: true
+        },
         { key: "kiosk_unlocked_desktop", code: "plasma/plasmashell/unlockedDesktop=false", title: "Bloquear movimiento de iconos y edición de paneles", desc: "Impide arrastrar iconos del escritorio, mover widgets o alterar la barra inferior" },
         { key: "kiosk_configure_locked", code: "plasma/allow_configure_when_locked=false", title: "Ocultar ajustes cuando el escritorio está bloqueado", desc: "Suprime los botones de configuración contextual en paneles y widgets" },
         { key: "kiosk_config_desktop", code: "action/configdesktop=false", title: "Bloquear cambio de fondo de pantalla y ajustes del escritorio", desc: "Deshabilita 'Configurar escritorio y fondo' en el menú contextual" }
@@ -145,6 +156,17 @@ const TREE_BY_SCOPE = {
           title: "Fondo de pantalla predeterminado del escritorio (KDE Plasma)",
           desc: "Fondo base para los equipos del laboratorio (puede sobreescribirse por GPO de usuario/grupo)",
           pathKey: "desktop_wallpaper_path",
+          pathLabel: "Imagen en /srv/samba/wallpaper",
+          pathPlaceholder: "sddm-login.jpg",
+          defaultPath: "sddm-login.jpg",
+          isWallpaper: true
+        },
+        {
+          key: "lockscreen_wallpaper",
+          code: "kscreenlockerrc:Image",
+          title: "Fondo predeterminado de pantalla de bloqueo (Lock Screen)",
+          desc: "Define el fondo de la pantalla de bloqueo para todo el equipo (puede sobreescribirse por GPO de usuario)",
+          pathKey: "lockscreen_wallpaper_path",
           pathLabel: "Imagen en /srv/samba/wallpaper",
           pathPlaceholder: "sddm-login.jpg",
           defaultPath: "sddm-login.jpg",

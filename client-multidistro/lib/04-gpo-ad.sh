@@ -334,8 +334,8 @@ if flag("kwin_low_effects"):
             "slidingpopupsEnabled=false\n"
         )
 
-# --- 3. Fondo de escritorio (KDE Plasma 6) ---
-def download_wallpaper(rel_name: str) -> tuple[str, str]:
+# --- 3. Fondo de escritorio y pantalla de bloqueo (KDE Plasma 6) ---
+def download_wallpaper(rel_name: str, file_prefix: str = "aula-desktop") -> tuple[str, str]:
     fname = os.path.basename(str(rel_name or "").strip())
     ext = os.path.splitext(fname)[1].lower()
     if not fname or ext not in (".jpg", ".jpeg", ".png", ".webp"):
@@ -361,14 +361,13 @@ def download_wallpaper(rel_name: str) -> tuple[str, str]:
         short_hash = digest[:12]
         bg_dir = Path("/usr/local/share/backgrounds")
         bg_dir.mkdir(parents=True, exist_ok=True)
-        dest = bg_dir / f"aula-desktop-{short_hash}{ext}"
+        dest = bg_dir / f"{file_prefix}-{short_hash}{ext}"
         if not dest.is_file():
-            tmp_wp = bg_dir / f".{dest.name}.tmp"
+            tmp_wp = bg_dir / f".{dest.name}.{os.getpid()}.tmp"
             tmp_wp.write_bytes(blob)
             os.chmod(tmp_wp, 0o644)
             os.replace(tmp_wp, dest)
-        # Limpiar fondos de escritorio anteriores para no acumular archivos ni confundir la caché de Plasma
-        for old_wp in bg_dir.glob("aula-desktop-*"):
+        for old_wp in bg_dir.glob(f"{file_prefix}-*"):
             if old_wp != dest and old_wp.is_file():
                 try:
                     old_wp.unlink()
@@ -378,6 +377,35 @@ def download_wallpaper(rel_name: str) -> tuple[str, str]:
     except Exception as exc:
         print(f"[GPO-AD] AVISO: no se pudo descargar wallpaper '{fname}': {exc}")
         return "", ""
+
+
+def apply_lockscreen_wallpaper(rc_path: Path, wp_path: str, uid: int = 0, gid: int = 0) -> None:
+    import configparser
+    wp_uri = f"file://{wp_path}"
+    rc_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg = configparser.RawConfigParser()
+    cfg.optionxform = str
+    if rc_path.is_file():
+        try:
+            cfg.read(rc_path, encoding="utf-8")
+        except Exception:
+            pass
+    sec_g = "Greeter"
+    sec_w = "Greeter][Wallpaper][org.kde.image][General"
+    if not cfg.has_section(sec_g):
+        cfg.add_section(sec_g)
+    if not cfg.has_section(sec_w):
+        cfg.add_section(sec_w)
+    if cfg.get(sec_g, "WallpaperPlugin", fallback="") == "org.kde.image" and cfg.get(sec_w, "Image", fallback="") == wp_uri:
+        return
+    cfg.set(sec_g, "WallpaperPlugin", "org.kde.image")
+    cfg.set(sec_w, "Image", wp_uri)
+    tmp = rc_path.parent / f".{rc_path.name}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        cfg.write(fh, space_around_delimiters=False)
+    os.chown(tmp, uid, gid)
+    os.chmod(tmp, 0o644 if uid == 0 else 0o600)
+    os.replace(tmp, rc_path)
 
 
 def _detect_user_gui_env(uid: int) -> dict:
@@ -782,6 +810,15 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
             print(f"[GPO-AD] Reglas KDE Kiosk limpiadas para {username} (perfil sin restricciones)")
 
 
+# Aplicar fondo de pantalla de bloqueo global (/etc/xdg/kscreenlockerrc) si está configurado
+lock_wp_local = ""
+if flag("lockscreen_wallpaper") and rules.get("lockscreen_wallpaper_path"):
+    req_lock_wp = rules.get("lockscreen_wallpaper_path")
+    lock_wp_local, _ = download_wallpaper(req_lock_wp, file_prefix="aula-lockscreen")
+    if lock_wp_local:
+        apply_lockscreen_wallpaper(Path("/etc/xdg/kscreenlockerrc"), lock_wp_local, 0, 0)
+        print(f"[GPO-AD] Fondo de bloqueo (kscreenlockerrc) aplicado: {lock_wp_local}")
+
 # --- 5. Aplicación por usuario activo ---
 if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
     try:
@@ -833,6 +870,9 @@ if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
             wp_local, wp_hash = download_wallpaper(req_wp)
             if wp_local:
                 apply_plasma_wallpaper(cur_uid, ugid, cur_user, uhome, wp_local, wp_hash)
+
+        if lock_wp_local:
+            apply_lockscreen_wallpaper(Path(uhome) / ".config" / "kscreenlockerrc", lock_wp_local, cur_uid, ugid)
 
         sr_list = rules.get("shared_resources") or []
         print(f"[GPO-AD] Recursos compartidos recibidos del servidor: {len(sr_list)}")

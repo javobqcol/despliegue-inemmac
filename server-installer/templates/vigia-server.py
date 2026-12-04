@@ -299,6 +299,8 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                     continue
                 if rk == "sddm_login_wallpaper_path" and not pol_rules.get("sddm_login_wallpaper"):
                     continue
+                if rk == "lockscreen_wallpaper_path" and not pol_rules.get("lockscreen_wallpaper"):
+                    continue
                 if rk == "shared_resources" and isinstance(rv, list):
                     for sr in rv:
                         if not isinstance(sr, dict):
