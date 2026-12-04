@@ -78,15 +78,15 @@ gum style \
     "Usa ↑/↓ para moverte • Espacio o x para marcar • Enter para confirmar"
 
 ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
-    "1. Aplicar configuración base del laboratorio" \
+    "1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL)" \
     "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
     "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
-    "7. Sincronizar GPO AD e inventario (Cockpit)" \
-    "8. Instalar clave SSH (ed25519) para conexión rápida" \
-    "9. Sincronizar token de seguridad API (X-Aula-Token)" \
-    "4. Actualizar paquetes del sistema (pacman -Syu)" \
-    "5. Reiniciar equipos seleccionados" \
-    "6. Apagar equipos seleccionados" || true)
+    "4. Sincronizar GPO AD e inventario (Cockpit)" \
+    "5. Instalar clave SSH (ed25519) para conexión rápida" \
+    "6. Sincronizar token de seguridad API (X-Aula-Token)" \
+    "7. Actualizar paquetes del sistema (pacman -Syu)" \
+    "8. Reiniciar equipos seleccionados" \
+    "9. Apagar equipos seleccionados" || true)
 
 if [ -z "$ACCIONES" ]; then
     gum style --foreground 196 "No seleccionaste ninguna tarea. Saliendo."
@@ -127,8 +127,8 @@ if ! gum confirm "¿Confirmas ejecutar estas tareas en los equipos seleccionados
     exit 0
 fi
 
-# Si eligió sincronizar token API (9.) y no existe ./aula.token localmente, obtenerlo/generarlo desde el servidor
-if grep -q "^9\." <<< "$ACCIONES" && [ ! -s "${SCRIPT_DIR}/aula.token" ]; then
+# Si eligió sincronizar token API (6.) y no existe ./aula.token localmente, obtenerlo/generarlo desde el servidor
+if grep -q "^6\." <<< "$ACCIONES" && [ ! -s "${SCRIPT_DIR}/aula.token" ]; then
     echo ""
     echo "▶ No se encontró '${SCRIPT_DIR}/aula.token' localmente."
     if gum confirm "¿Deseas obtener (o generar si no existe) /etc/aula-vigia/token desde ${DC_SSH_USER}@${SERVER_IP}?"; then
@@ -192,9 +192,9 @@ while IFS= read -r linea; do
         1.*) payload_base >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         2.*) payload_gpo >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         3.*) payload_vigia >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        7.*) payload_gpo_ad >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        8.*) INSTALL_SSH_KEY=1 ;;
-        9.*)
+        4.*) payload_gpo_ad >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        5.*) INSTALL_SSH_KEY=1 ;;
+        6.*)
             cat << 'EOF_TOK_INST' >> "$SCRIPT_FINAL"
 if [ -f /tmp/aula.token ]; then
     mkdir -p /etc/aula-vigia
@@ -209,9 +209,9 @@ fi
 EOF_TOK_INST
             HAS_REMOTE_PAYLOAD=1
             ;;
-        4.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        5.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        6.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        7.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        8.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        9.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
     esac
 done <<< "$ACCIONES"
 

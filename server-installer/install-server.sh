@@ -368,13 +368,13 @@ step_3_lab() {
         "Por defecto 8765 (debe coincidir con SERVER_URL en los equipos clientes)."
 
     echo ""
-    ui_hint "Recomendado en producción: exige X-Aula-Token a los clientes (se distribuye con aula.sh opción 9)."
+    ui_hint "Recomendado en producción: exige X-Aula-Token a los clientes (se distribuye con aula.sh opción 6)."
     if ui_confirm "¿Activar token de seguridad API (/etc/aula-vigia/token) en este servidor?" "N"; then
         ENABLE_API_TOKEN="1"
         ui_ok "Se generará /etc/aula-vigia/token (0600 root:root) en el Módulo 3."
     else
         ENABLE_API_TOKEN="0"
-        ui_info "API en modo compatible (puedes activar el token luego desde aula.sh opción 9)."
+        ui_info "API en modo compatible (puedes activar el token luego desde aula.sh opción 6)."
     fi
 }
 

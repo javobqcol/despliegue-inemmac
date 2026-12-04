@@ -67,7 +67,7 @@ run_on_host() {
         archivos_scp+=("${files_dir}/kde-gpo-sync.py")
     fi
     local local_token="${SCRIPT_DIR:-.}/aula.token"
-    if grep -qE "^(3|7|9)\." <<< "$acciones" && [ -r "$local_token" ]; then
+    if grep -qE "^(3|4|6)\." <<< "$acciones" && [ -r "$local_token" ]; then
         archivos_scp+=("$local_token")
     fi
 

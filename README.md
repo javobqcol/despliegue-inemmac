@@ -165,12 +165,14 @@ Ejecuta el orquestador interactivo:
 ```
 
 1. Marca con **Espacio** las tareas a aplicar (puedes combinar varias):
-   - **`1. Aplicar configuración base del laboratorio`**: zona horaria, teclado, tema QML de SDDM Wayland con el nombre de tu institución y temporizador de sincronización de fondo SDDM.
+   - **`1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL)`**: zona horaria, teclado, Avahi mDNS, tuning ZRAM + `earlyoom`, Wake-on-LAN, caché Pacman (si está configurado), tema QML de SDDM Wayland y sincronización de fondo SDDM.
    - **`2. Aplicar políticas KDE (GPO) a usuarios de dominio`**: desactiva KWallet, configura Chrome Flatpak, instala `kde-gpo-sync.py` en PAM (`sddm`) y exporta `XDG_CONFIG_DIRS` para Plasma Wayland.
    - **`3. Instalar monitor de pantallas en vivo (Aula Vigía)`**: instala agente `aula-vigia.sh`, helper privilegiado `aula-vigia-sync.py`, wrapper de `konsole`, regla Polkit USB, regla KWin y timer de usuario cada 5s.
-   - **`7. Sincronizar GPO AD e inventario (Cockpit)`**: instala `cifs-utils`/`nfs-utils`, `aula-gpo-ad-sync.sh` y `aula-gpo-ad.timer` (cada 20s) para aplicar wallpaper, recursos SMB/NFS, Chrome, `faillock`, no-suspensión y reportar inventario.
-   - **`4. Actualizar paquetes del sistema (pacman -Syu)`**: actualización completa de Arch Linux *(ver advertencia de equipo canario más abajo)*.
-   - **`5. Reiniciar equipos seleccionados`** / **`6. Apagar equipos seleccionados`**.
+   - **`4. Sincronizar GPO AD e inventario (Cockpit)`**: instala `cifs-utils`/`nfs-utils`, gancho PAM `--pam` de Kiosk/KCM, `aula-gpo-ad-sync.sh` y `aula-gpo-ad.timer` (arranque + login + cada 3 min) para aplicar wallpaper, recursos SMB/NFS, Chrome, `faillock`, no-suspensión y reportar inventario/MAC.
+   - **`5. Instalar clave SSH (ed25519) para conexión rápida`**: genera `~/.ssh/aula_libre_ed25519` y la instala en los clientes.
+   - **`6. Sincronizar token de seguridad API (X-Aula-Token)`**: obtiene/crea `/etc/aula-vigia/token` del servidor y lo instala `0600 root:root` en los clientes.
+   - **`7. Actualizar paquetes del sistema (pacman -Syu)`**: actualización completa de Arch Linux *(ver advertencia de equipo canario más abajo)*.
+   - **`8. Reiniciar equipos seleccionados`** / **`9. Apagar equipos seleccionados`**.
 2. Selecciona **1 equipo de prueba** o **`TODOS`**, confirma e ingresa una sola vez la contraseña de `USUARIO`.
 
 **Resultado esperado:** salida en vivo por equipo y resumen final (`✔ Completados / ✘ Fallidos`). En menos de 20 segundos el equipo aparecerá en **Cockpit → Aula Vigía v2** y en **Políticas AD (GPO) → Inventario**.
