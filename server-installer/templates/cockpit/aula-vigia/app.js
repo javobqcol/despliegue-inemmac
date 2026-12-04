@@ -150,11 +150,15 @@ async function refresh() {
   document.getElementById("stats").textContent = `${active} / ${data.hosts.length} activos`;
 
   const cards = await Promise.all(data.hosts.map(async h => {
-    const src = h.online ? await loadImage(h.host, h.ts) : "";
+    const screenReady = h.screen_ready !== undefined ? Boolean(h.screen_ready) : Boolean(h.online);
+    const isSddm = Boolean(h.online) && !screenReady;
+    const src = screenReady ? await loadImage(h.host, h.ts) : "";
     const m = h.mode || data.mode;
     const hMuted = Boolean(h.mute_speakers);
+    const statusLabel = screenReady ? (h.user || "En línea") : (isSddm ? "En login (SDDM)" : "Apagado");
+    const screenFallback = isSddm ? "Pantalla de inicio (SDDM)" : "Sin señal";
     return `
-      <div class="card ${h.online ? "online" : ""} mode-${m}">
+      <div class="card ${h.online ? "online" : ""} ${isSddm ? "state-sddm" : `mode-${m}`}">
         <div class="card-head">
           <strong>${h.host}</strong>
           <div class="host-dots" title="Modo individual para ${h.host}">
@@ -167,10 +171,10 @@ async function refresh() {
             ? `<button type="button" class="pwr-btn" data-host="${h.host}" title="Apagar ${h.host}">${SVG_POWER}</button>`
             : `<button type="button" class="wol-btn" data-host="${h.host}" ${h.mac ? "" : "disabled"} title="${h.mac ? `Encender ${h.host} por Wake-on-LAN (${h.mac})` : `MAC de ${h.host} no registrada aún`}">${SVG_WOL}</button>`
           }
-          <span>${h.online ? (h.user || "En línea") : "Apagado"}</span>
+          <span class="${isSddm ? "status-sddm" : ""}">${statusLabel}</span>
         </div>
-        <div class="screen">
-          ${src ? `<img src="${src}" alt="${h.host}">` : "Sin señal"}
+        <div class="screen ${isSddm ? "screen-sddm" : ""}">
+          ${src ? `<img src="${src}" alt="${h.host}">` : screenFallback}
         </div>
       </div>`;
   }));

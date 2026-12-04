@@ -595,6 +595,39 @@ class VigiaHandler(BaseHTTPRequestHandler):
             if poweroff_id:
                 resp["poweroff_id"] = poweroff_id
             self._send_json(resp)
+        elif parsed.path == "/api/heartbeat":
+            if not self._require_client_auth():
+                return
+            host = _sanitize_host(qs.get("host", ["UNKNOWN"])[0])
+            hb_state = re.sub(r"[^a-z0-9_-]", "", str(qs.get("state", ["sddm"])[0]).strip().lower())[:24] or "sddm"
+            if host == "UNKNOWN":
+                self._send_json({"ok": False, "error": "invalid_host"}, 400)
+                return
+            arp_mac = _arp_mac_for_ip(self.client_address[0] if self.client_address else "")
+            if arp_mac:
+                record_host_mac(host, arp_mac)
+            os.makedirs(SCREENS_DIR, exist_ok=True)
+            meta_path = f"{SCREENS_DIR}/{host}.json"
+            meta_obj = {}
+            if os.path.isfile(meta_path):
+                try:
+                    with open(meta_path, encoding="utf-8") as mf:
+                        loaded = json.load(mf)
+                    if isinstance(loaded, dict):
+                        meta_obj = loaded
+                except Exception:
+                    meta_obj = {}
+            now_ts = time.time()
+            meta_obj["heartbeat_ts"] = now_ts
+            meta_obj["state"] = hb_state
+            if hb_state == "sddm":
+                meta_obj["user"] = ""
+            _write_json_atomic(meta_path, meta_obj, mode=0o644)
+            poweroff_id = consume_poweroff(host)
+            resp = {"ok": True, "host": host, "state": hb_state}
+            if poweroff_id:
+                resp["poweroff_id"] = poweroff_id
+            self._send_json(resp)
         elif parsed.path == "/api/gpo":
             if not self._require_client_auth():
                 return
@@ -677,21 +710,35 @@ class VigiaHandler(BaseHTTPRequestHandler):
                 name = f"{prefix}{i:02d}"
                 img = f"{SCREENS_DIR}/{name}.jpg"
                 meta = f"{SCREENS_DIR}/{name}.json"
-                online = False
+                has_screen = False
+                has_hb = False
+                hb_state = ""
                 user = ""
                 ts = 0
                 if os.path.exists(img):
                     ts = os.path.getmtime(img)
-                    online = (now - ts) < 60
+                    has_screen = (now - ts) < 60
                 if os.path.exists(meta):
                     try:
                         with open(meta, encoding="utf-8") as mf:
-                            user = json.load(mf).get("user", "")
+                            mobj = json.load(mf)
+                        user = mobj.get("user", "")
+                        hb_ts = float(mobj.get("heartbeat_ts") or 0)
+                        hb_state = str(mobj.get("state") or "")
+                        has_hb = (now - hb_ts) < 45
                     except Exception:
                         pass
+                # Si el heartbeat de SDDM es más reciente que la última captura, el alumno cerró sesión
+                if has_hb and hb_state == "sddm" and hb_ts >= ts:
+                    has_screen = False
+                    user = ""
+                online = has_screen or has_hb
+                pc_state = "session" if has_screen else (hb_state if has_hb else "offline")
                 hosts.append({
                     "host": name,
                     "online": online,
+                    "screen_ready": has_screen,
+                    "state": pc_state,
                     "user": user,
                     "ts": ts,
                     "mac": macs.get(name.upper(), ""),
@@ -872,7 +919,7 @@ class VigiaHandler(BaseHTTPRequestHandler):
                 record_host_mac(host, arp_mac)
             os.makedirs(SCREENS_DIR, exist_ok=True)
             _write_bytes_atomic(f"{SCREENS_DIR}/{host}.jpg", raw, mode=0o644)
-            _write_json_atomic(f"{SCREENS_DIR}/{host}.json", {"user": user, "ts": time.time()}, mode=0o644)
+            _write_json_atomic(f"{SCREENS_DIR}/{host}.json", {"user": user, "ts": time.time(), "state": "session"}, mode=0o644)
             state = get_state()
             self._send_json({
                 "ok": True,

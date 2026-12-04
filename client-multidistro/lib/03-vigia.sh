@@ -235,8 +235,57 @@ def upload_screenshot_as_root(uid: int, raw_user: str, img_path: str) -> int:
     return 0 if res.returncode == 0 else 1
 
 
+def run_sddm_heartbeat() -> int:
+    if os.geteuid() != 0:
+        return 1
+    # Si ya hay un usuario de dominio (UID >= 10000) con sesión activa, salir al instante
+    run_user = Path("/run/user")
+    if run_user.is_dir():
+        for entry in run_user.iterdir():
+            if entry.name.isdigit() and int(entry.name) >= 10000 and (entry / "bus").exists():
+                return 0
+
+    cfg = load_vigia_config()
+    host = socket.gethostname().split(".")[0].upper()
+    url = f"{cfg['VIGIA_URL'].rstrip('/')}/api/heartbeat?{urlencode({'host': host, 'state': 'sddm'})}"
+    cmd = ["curl", "-fsS", "--max-time", "3"]
+    ca_path = cfg["VIGIA_CA"]
+    if ca_path and Path(ca_path).is_file():
+        cmd.extend(["--cacert", ca_path])
+    tok_file = cfg["VIGIA_TOKEN_FILE"]
+    if tok_file and Path(tok_file).is_file():
+        token = Path(tok_file).read_text(encoding="utf-8").strip()
+        if token:
+            cmd.extend(["-H", f"X-Aula-Token: {token}"])
+    cmd.append(url)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
+    if res.returncode != 0 or not res.stdout.strip():
+        return 0
+    try:
+        data = json.loads(res.stdout)
+    except Exception:
+        return 0
+    poweroff_id = str(data.get("poweroff_id") or "").strip()
+    if poweroff_id:
+        RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
+        last_po_file = RUN_DIR / "last_poweroff_id"
+        last_po = last_po_file.read_text(encoding="utf-8").strip() if last_po_file.is_file() else ""
+        if poweroff_id != last_po:
+            last_po_file.write_text(poweroff_id, encoding="utf-8")
+            os.chmod(last_po_file, 0o600)
+            subprocess.Popen(
+                ["systemctl", "poweroff", "--no-block"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+    return 0
+
+
 def main() -> int:
     args = sys.argv[1:]
+    if args and args[0] == "--heartbeat":
+        return run_sddm_heartbeat()
     if args and args[0] == "--upload":
         if len(args) != 4:
             return 2
@@ -612,6 +661,33 @@ TIMER
 
 systemctl --global daemon-reload 2>/dev/null || true
 systemctl --global enable aula-vigia.timer >/dev/null 2>&1 || true
+
+# Latido de sistema desde SDDM (reporta "En login (SDDM)" y recibe apagado remoto aunque no haya alumno logueado)
+cat << 'HB_UNIT' > /etc/systemd/system/aula-vigia-heartbeat.service
+[Unit]
+Description=Latido Aula Vigía desde SDDM (estado en línea y apagado remoto sin sesión)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aula-vigia-sync.py --heartbeat
+HB_UNIT
+
+cat << 'HB_TIMER' > /etc/systemd/system/aula-vigia-heartbeat.timer
+[Unit]
+Description=Temporizador de latido Aula Vigía en SDDM (cada 15s cuando no hay alumno logueado)
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=15s
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target
+HB_TIMER
+
+systemctl daemon-reload 2>/dev/null || true
+systemctl enable --now aula-vigia-heartbeat.timer 2>/dev/null || true
 
 for u_dir in /run/user/*; do
     [ -d "$u_dir" ] || continue

@@ -10,8 +10,11 @@ select { background: #2d333b; color: #fff; border: 1px solid #444c56; padding: 6
 .cols-5 { grid-template-columns: repeat(5, 1fr); }
 .card { background: #1c2128; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; }
 .card.online { border-color: #2ea043; }
+.card.online.state-sddm { border-color: #388bfd; }
 .card.online.mode-exam { border-color: #d29922; }
 .card.online.mode-attention { border-color: #f85149; }
+.status-sddm { color: #79c0ff; font-weight: 600; }
+.screen.screen-sddm { color: #79c0ff; background: #0f172a; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px; font-size: 0.85rem; background: #22272e; }
 .host-dots { display: flex; gap: 5px; align-items: center; }
 .dot-btn { width: 13px; height: 13px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; opacity: 0.35; transition: opacity 0.15s, transform 0.15s; }
