@@ -8,11 +8,11 @@ SCHOOL_NAME="Laboratorio de Informática"
 LAB_SUBTITLE="Laboratorio de Tecnología e Informática"
 SDDM_THEME_ID="aula-libre"
 
-# Dominio Active Directory y servidor principal
-DOMAIN="aula.colegio.local"
-REALM="AULA.COLEGIO.LOCAL"
+# Dominio Active Directory y servidor principal (NO uses '.local': está reservado para Avahi/mDNS)
+DOMAIN="ad.colegio.lan"
+REALM="AD.COLEGIO.LAN"
 DC_HOSTNAME="dc01"
-DC_FQDN="dc01.aula.colegio.local"
+DC_FQDN="dc01.ad.colegio.lan"
 SERVER_IP="192.168.10.10"
 API_PORT="8765"
 SERVER_URL="http://192.168.10.10:8765"

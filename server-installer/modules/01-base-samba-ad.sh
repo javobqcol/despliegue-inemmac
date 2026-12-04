@@ -1,79 +1,92 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Módulo 01 (Núcleo): Debian base, ZRAM, SMART, Samba AD DC, shares y zona inversa DNS
+# Módulo 01 (Núcleo): Debian base, ZRAM, SMART, Samba AD DC, OUs base, shares y zona inversa DNS
 
 run_mod_01_samba_ad() {
-    echo ""
-    echo "============================================================"
-    echo "  [1/5] BASE DEL SISTEMA + SAMBA AD DC + SHARES"
-    echo "============================================================"
+    ui_section "Módulo 1/5" "Base del Sistema + Samba Active Directory DC" \
+        "Instalando Samba AD, DNS interno, Kerberos, carpetas compartidas, ZRAM y SMART."
 
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update
-    apt-get install -y \
+
+    # Preconfigurar Kerberos para evitar pantallas interactivas azules durante apt-get
+    if command -v debconf-set-selections >/dev/null 2>&1; then
+        {
+            echo "krb5-config krb5-config/default_realm string ${REALM}"
+            echo "krb5-config krb5-config/kerberos_servers string ${DC_HOSTNAME}.${DOMAIN}"
+            echo "krb5-config krb5-config/admin_server string ${DC_HOSTNAME}.${DOMAIN}"
+        } | debconf-set-selections 2>/dev/null || true
+    fi
+
+    ui_run "Actualizando lista de paquetes APT" apt-get update
+    ui_run "Instalando Samba AD DC, Winbind, Kerberos, Avahi (mDNS), ZRAM y SMART" \
+        apt-get install -y \
         samba samba-dsdb-modules samba-vfs-modules winbind \
         libpam-winbind libnss-winbind krb5-user krb5-config \
         ldb-tools smbclient dnsutils acl attr \
-        zram-tools smartmontools curl python3 whiptail
+        avahi-daemon libnss-mdns avahi-utils \
+        zram-tools smartmontools
 
-    # Configurar ZRAM (ideal en portátiles servidor con 4-8 GB RAM y SSD económico)
+    # Asegurar resolución mDNS (*.local) en /etc/nsswitch.conf y activar Avahi
+    if [ -f /etc/nsswitch.conf ] && ! grep -qE '^hosts:.*mdns4?_minimal' /etc/nsswitch.conf; then
+        sed -i -E 's/^hosts:[[:space:]]*files[[:space:]]+/hosts:          files mdns4_minimal [NOTFOUND=return] /' /etc/nsswitch.conf
+    fi
+    ui_run "Activando Avahi mDNS (${DC_HOSTNAME}.local y resolución de clientes *.local)" \
+        systemctl enable --now avahi-daemon
+
+    # Configurar ZRAM (ideal en servidores con 2-8 GB RAM y SSD económico)
     if [ -f /etc/default/zramswap ]; then
+        ui_step "Configurando ZRAM (50% RAM con LZ4)"
         cat << 'EOF_ZRAM' > /etc/default/zramswap
 ALGO=lz4
 PERCENT=50
 PRIORITY=100
 EOF_ZRAM
-        systemctl enable --now zramswap.service 2>/dev/null || true
+        systemctl enable --now zramswap.service >> "$INSTALL_LOG" 2>&1 || true
+        ui_ok "ZRAM configurado"
     fi
 
-    # Hostname y /etc/hosts
+    # Hostname y /etc/hosts (limpiando 127.0.1.1 que suele romper el registro DNS de Samba en Debian)
+    ui_step "Configurando hostname (${DC_HOSTNAME}.${DOMAIN}) y /etc/hosts"
     hostnamectl set-hostname "${DC_HOSTNAME}.${DOMAIN}"
-    if ! grep -qE "^${DC_IP}[[:space:]]+${DC_HOSTNAME}\.${DOMAIN}" /etc/hosts; then
-        sed -i "/[[:space:]]${DC_HOSTNAME}\.${DOMAIN}/d" /etc/hosts
-        echo "${DC_IP} ${DC_HOSTNAME}.${DOMAIN} ${DC_HOSTNAME}" >> /etc/hosts
-    fi
+    systemctl restart avahi-daemon >> "$INSTALL_LOG" 2>&1 || true
+    sed -i "/^127\.0\.1\.1[[:space:]]/d" /etc/hosts
+    sed -i "/[[:space:]]${DC_HOSTNAME}\.${DOMAIN}/d" /etc/hosts
+    echo "${DC_IP} ${DC_HOSTNAME}.${DOMAIN} ${DC_HOSTNAME}" >> /etc/hosts
+    ui_ok "/etc/hosts actualizado (${DC_IP} -> ${DC_HOSTNAME}.${DOMAIN})"
 
     # Liberar puerto 53 (desactivar systemd-resolved si está activo)
     if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
-        systemctl disable --now systemd-resolved
+        ui_run "Desactivando systemd-resolved para liberar el puerto DNS 53" systemctl disable --now systemd-resolved
         rm -f /etc/resolv.conf
     fi
 
-    # Detener servicios Samba clásicos antes de AD DC
-    systemctl stop smbd nmbd winbind 2>/dev/null || true
-    systemctl disable smbd nmbd winbind 2>/dev/null || true
-    systemctl unmask samba-ad-dc 2>/dev/null || true
+    # Detener servicios Samba clásicos antes de activar AD DC
+    systemctl stop smbd nmbd winbind >> "$INSTALL_LOG" 2>&1 || true
+    systemctl disable smbd nmbd winbind >> "$INSTALL_LOG" 2>&1 || true
+    systemctl unmask samba-ad-dc >> "$INSTALL_LOG" 2>&1 || true
 
-    # Provisionar dominio SOLO si aún no existe sam.ldb (seguro para re-ejecuciones)
+    # Provisionar dominio SOLO si aún no existe sam.ldb
     if [ ! -f /var/lib/samba/private/sam.ldb ]; then
-        echo ""
-        echo "▶ Provisionando dominio Active Directory (${REALM})..."
         rm -f /etc/samba/smb.conf
-        local admin_pass
-        while true; do
-            read -r -s -p "Contraseña para Administrator@${REALM} (mín. 8 caracteres, mayús/minús/número): " admin_pass
-            echo ""
-            [ "${#admin_pass}" -ge 8 ] && break
-            echo "La contraseña debe tener al menos 8 caracteres."
-        done
-
-        samba-tool domain provision \
-            --server-role=dc \
-            --use-rfc2307 \
-            --dns-backend=SAMBA_INTERNAL \
-            --realm="${REALM}" \
-            --domain="${WORKGROUP}" \
-            --adminpass="${admin_pass}" \
-            --option="dns forwarder = ${DNS_FORWARDER}"
-        unset admin_pass
+        ui_run "Provisionando dominio Active Directory (${REALM} / ${WORKGROUP})" \
+            samba-tool domain provision \
+                --server-role=dc \
+                --use-rfc2307 \
+                --dns-backend=SAMBA_INTERNAL \
+                --realm="${REALM}" \
+                --domain="${WORKGROUP}" \
+                --adminpass="${AD_ADMIN_PASS}" \
+                --option="dns forwarder = ${DNS_FORWARDER}"
     else
-        echo "▶ Dominio Samba AD ya existente (/var/lib/samba/private/sam.ldb); conservando base actual."
+        ui_info "Dominio Samba AD ya existente (/var/lib/samba/private/sam.ldb); se conserva intacto."
     fi
 
     # Kerberos
     cp -f /var/lib/samba/private/krb5.conf /etc/krb5.conf
+    ui_ok "Kerberos configurado en /etc/krb5.conf"
 
     # Crear directorios de recursos compartidos
+    ui_step "Creando estructura de carpetas compartidas (/srv/samba/*)"
     mkdir -p \
         /srv/samba/wallpaper \
         /srv/samba/perfiles \
@@ -85,8 +98,10 @@ EOF_ZRAM
     chmod 0755 /srv/samba /srv/samba/wallpaper /srv/samba/instaladores
     chmod 0775 /srv/samba/actividades /var/lib/aula-libre/inventory
     chmod 1770 /srv/samba/perfiles
+    ui_ok "Carpetas de recursos creadas"
 
-    # Configurar /etc/samba/smb.conf (respaldando si existía)
+    # Escribir /etc/samba/smb.conf
+    ui_step "Escribiendo configuración de Samba AD (/etc/samba/smb.conf)"
     [ -f /etc/samba/smb.conf ] && cp -f /etc/samba/smb.conf "/etc/samba/smb.conf.pre-installer.$(date +%s)"
     cat << EOF_SMB > /etc/samba/smb.conf
 [global]
@@ -123,7 +138,7 @@ EOF_ZRAM
     read only = No
 
 [wallpaper]
-    comment = Wallpaper de Escritorio del Dominio
+    comment = Fondos de pantalla del dominio
     path = /srv/samba/wallpaper
     read only = yes
     browseable = yes
@@ -150,7 +165,7 @@ EOF_ZRAM
     valid users = @"Domain Users"
 
 [Instaladores]
-    comment = Repositorio de Software para el Dominio
+    comment = Repositorio de software para el dominio
     path = /srv/samba/instaladores
     read only = yes
     browseable = yes
@@ -164,21 +179,40 @@ EOF_ZRAM
     valid users = @"${WORKGROUP}\Domain Computers", @"${WORKGROUP}\Domain Admins"
     create mask = 0664
 EOF_SMB
+    ui_ok "/etc/samba/smb.conf generado"
 
-    # Resolver DNS local apuntando a Samba AD
+    # Configurar /etc/resolv.conf apuntando a Samba AD local
+    rm -f /etc/resolv.conf
     cat << EOF_RESOLV > /etc/resolv.conf
 search ${DOMAIN}
 nameserver 127.0.0.1
 EOF_RESOLV
 
-    systemctl enable --now samba-ad-dc
+    ui_run "Activando e iniciando servicio samba-ad-dc" systemctl enable --now samba-ad-dc
     sleep 3
 
-    # Aviso para crear la zona DNS inversa si aún no existe
-    if ! samba-tool dns zonelist 127.0.0.1 -U Administrator --no-pass 2>/dev/null | grep -q "${REV_ZONE}"; then
-        echo "▶ Nota: si necesitas crear la zona inversa DNS (${REV_ZONE}), ejecútalo con:"
-        echo "  samba-tool dns zonecreate 127.0.0.1 ${REV_ZONE} -U Administrator"
+    # Crear estructura inicial de OUs y grupo de docentes en AD (idempotente)
+    ui_step "Creando Unidades Organizativas base y grupo '${EXEMPT_GROUP}' en Active Directory"
+    local ou_name
+    for ou_name in Computadores_laboratorio Grupos Docentes PoliticasLinux; do
+        samba-tool ou create "OU=${ou_name}" >> "$INSTALL_LOG" 2>&1 || true
+    done
+    samba-tool group add "${EXEMPT_GROUP}" --groupou="OU=Docentes" >> "$INSTALL_LOG" 2>&1 \
+        || samba-tool group add "${EXEMPT_GROUP}" >> "$INSTALL_LOG" 2>&1 || true
+    ui_ok "OUs base (Computadores_laboratorio, Grupos, Docentes, PoliticasLinux) y grupo '${EXEMPT_GROUP}' listos"
+
+    # Crear zona DNS inversa automáticamente si tenemos la clave de Administrator
+    if [ -n "${AD_ADMIN_PASS:-}" ] && [ -n "${REV_ZONE:-}" ]; then
+        if ! samba-tool dns zonelist 127.0.0.1 -U "Administrator%${AD_ADMIN_PASS}" 2>/dev/null | grep -q "${REV_ZONE}"; then
+            if samba-tool dns zonecreate 127.0.0.1 "${REV_ZONE}" -U "Administrator%${AD_ADMIN_PASS}" >> "$INSTALL_LOG" 2>&1; then
+                ui_ok "Zona DNS inversa creada automáticamente (${REV_ZONE})"
+            else
+                ui_warn "No se pudo crear la zona inversa ${REV_ZONE}; puedes crearla luego con samba-tool dns zonecreate."
+            fi
+        else
+            ui_ok "Zona DNS inversa ya existente (${REV_ZONE})"
+        fi
     fi
 
-    echo "✔ Módulo 01 completado: Samba AD DC activo en ${DC_IP} (${REALM})."
+    ui_ok "Módulo 1 completado: Samba AD DC activo en ${DC_IP} (${REALM})"
 }

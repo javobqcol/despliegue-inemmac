@@ -37,7 +37,7 @@ def _gpo_base_dir(cfg: dict) -> str:
     domain = (cfg.get("DOMAIN") or "").strip().lower()
     if not domain:
         fqdn = socket.getfqdn()
-        domain = fqdn.split(".", 1)[1].lower() if "." in fqdn else "aula.local"
+        domain = fqdn.split(".", 1)[1].lower() if "." in fqdn else "ad.colegio.lan"
     return f"/var/lib/samba/sysvol/{domain}/linux-policies"
 
 

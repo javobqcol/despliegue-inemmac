@@ -22,7 +22,7 @@ def _load_aula_conf():
 
 _CFG = _load_aula_conf()
 _FQDN = socket.getfqdn()
-_DEFAULT_DOMAIN = _FQDN.split(".", 1)[1].lower() if "." in _FQDN else "aula.local"
+_DEFAULT_DOMAIN = _FQDN.split(".", 1)[1].lower() if "." in _FQDN else "ad.colegio.lan"
 DOMAIN = (_CFG.get("DOMAIN") or _DEFAULT_DOMAIN).strip().lower()
 DC_HOSTNAME = (_CFG.get("DC_HOSTNAME") or socket.gethostname().split(".")[0]).strip().lower()
 DC_FQDN = f"{DC_HOSTNAME}.{DOMAIN}"

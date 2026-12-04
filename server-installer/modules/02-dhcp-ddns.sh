@@ -3,41 +3,45 @@
 # Módulo 02 (Núcleo): ISC DHCP Server + actualización dinámica DNS en Samba AD (dhcp-dyndns.sh)
 
 run_mod_02_dhcp_ddns() {
-    echo ""
-    echo "============================================================"
-    echo "  [2/5] SERVIDOR DHCP + DDNS AUTOMÁTICO A SAMBA AD"
-    echo "============================================================"
+    ui_section "Módulo 2/5" "Servidor DHCP + DDNS Automático a Samba AD" \
+        "Configurando asignación de IPs (${DHCP_START} - ${DHCP_END}) y registro automático en DNS."
 
     export DEBIAN_FRONTEND=noninteractive
-    apt-get install -y isc-dhcp-server
+    ui_run "Instalando paquete isc-dhcp-server" apt-get install -y isc-dhcp-server
 
-    # Crear cuenta de servicio dhcpduser en Samba AD + keytab (solo si no existe)
-    if ! samba-tool user show dhcpduser >/dev/null 2>&1; then
-        echo "▶ Creando usuario de servicio 'dhcpduser' en Samba AD..."
-        local rand_pass
-        rand_pass="$(tr -dc 'A-Za-z0-9@#%_' </dev/urandom | head -c 20)Aa1!"
-        samba-tool user create dhcpduser "$rand_pass" --description="Cuenta de servicio para actualizaciones DHCP DDNS"
-        samba-tool user setexpiry dhcpduser --noexpiry
-        samba-tool group addmembers DnsAdmins dhcpduser
-        unset rand_pass
+    if ! systemctl is-active --quiet samba-ad-dc 2>/dev/null; then
+        ui_warn "samba-ad-dc no está activo; omitiendo creación de dhcpduser en AD por ahora."
     else
-        echo "▶ Usuario 'dhcpduser' ya existe en Samba AD."
+        if ! samba-tool user show dhcpduser >/dev/null 2>&1; then
+            ui_step "Creando cuenta de servicio 'dhcpduser' en Samba AD (grupo DnsAdmins)"
+            local rand_pass
+            rand_pass="$(ui_gen_password 22)"
+            samba-tool user create dhcpduser "$rand_pass" --description="Cuenta de servicio para actualizaciones DHCP DDNS" >> "$INSTALL_LOG" 2>&1
+            samba-tool user setexpiry dhcpduser --noexpiry >> "$INSTALL_LOG" 2>&1
+            samba-tool group addmembers DnsAdmins dhcpduser >> "$INSTALL_LOG" 2>&1
+            unset rand_pass
+            ui_ok "Cuenta 'dhcpduser' creada y agregada a DnsAdmins"
+        else
+            ui_ok "Cuenta 'dhcpduser' ya existe en Samba AD"
+        fi
+
+        if [ ! -f /etc/dhcpduser.keytab ]; then
+            ui_run "Exportando keytab Kerberos /etc/dhcpduser.keytab" \
+                samba-tool domain exportkeytab --principal="dhcpduser@${REALM}" /etc/dhcpduser.keytab
+        fi
+
+        local dhcp_grp="root"
+        getent group dhcpd >/dev/null 2>&1 && dhcp_grp="dhcpd"
+        chown "root:${dhcp_grp}" /etc/dhcpduser.keytab
+        chmod 0640 /etc/dhcpduser.keytab
+        ui_ok "Permisos seguros aplicados a /etc/dhcpduser.keytab (root:${dhcp_grp} 0640)"
     fi
 
-    if [ ! -f /etc/dhcpduser.keytab ]; then
-        echo "▶ Exportando keytab /etc/dhcpduser.keytab..."
-        samba-tool domain exportkeytab --principal="dhcpduser@${REALM}" /etc/dhcpduser.keytab
-    fi
-
-    local dhcp_grp="root"
-    getent group dhcpd >/dev/null 2>&1 && dhcp_grp="dhcpd"
-    chown "root:${dhcp_grp}" /etc/dhcpduser.keytab
-    chmod 0640 /etc/dhcpduser.keytab
-
-    # Instalar script dhcp-dyndns.sh
+    ui_step "Instalando script /usr/local/bin/dhcp-dyndns.sh"
     install -m 0755 -o root -g root "${TEMPLATES_DIR}/dhcp-dyndns.sh" /usr/local/bin/dhcp-dyndns.sh
+    ui_ok "Script DDNS instalado"
 
-    # Configurar /etc/dhcp/dhcpd.conf con el segmento y máscara seleccionados
+    ui_step "Generando /etc/dhcp/dhcpd.conf para segmento ${SUBNET_ADDR}/${NET_PREFIX}"
     [ -f /etc/dhcp/dhcpd.conf ] && cp -f /etc/dhcp/dhcpd.conf "/etc/dhcp/dhcpd.conf.pre-installer.$(date +%s)"
     cat << EOF_DHCPD > /etc/dhcp/dhcpd.conf
 authoritative;
@@ -94,14 +98,13 @@ on expiry {
 }
 EOF_DHCPD
 
-    # Configurar interfaz de escucha DHCP
     cat << EOF_DEF_DHCP > /etc/default/isc-dhcp-server
 INTERFACESv4="${NET_IFACE}"
 INTERFACESv6=""
 EOF_DEF_DHCP
 
-    # Permitir ejecución de dhcp-dyndns.sh si AppArmor está activo
     if [ -d /etc/apparmor.d/local ]; then
+        ui_step "Configurando excepción AppArmor para dhcp-dyndns.sh"
         cat << 'EOF_AA' > /etc/apparmor.d/local/usr.sbin.dhcpd
 /usr/local/bin/dhcp-dyndns.sh rix,
 /etc/dhcpduser.keytab r,
@@ -111,11 +114,10 @@ EOF_DEF_DHCP
 /usr/bin/kinit rix,
 /usr/bin/klist rix,
 EOF_AA
-        systemctl reload apparmor 2>/dev/null || true
+        systemctl reload apparmor >> "$INSTALL_LOG" 2>&1 || true
     fi
 
-    dhcpd -t -cf /etc/dhcp/dhcpd.conf
-    systemctl enable --now isc-dhcp-server
-    systemctl restart isc-dhcp-server
-    echo "✔ Módulo 02 completado: ISC DHCP activo en ${NET_IFACE} (${DHCP_START} - ${DHCP_END}) con DDNS."
+    ui_run "Validando sintaxis de /etc/dhcp/dhcpd.conf" dhcpd -t -cf /etc/dhcp/dhcpd.conf
+    ui_run "Habilitando y reiniciando isc-dhcp-server" bash -c "systemctl enable isc-dhcp-server && systemctl restart isc-dhcp-server"
+    ui_ok "Módulo 2 completado: DHCP activo en ${NET_IFACE} (${DHCP_START} - ${DHCP_END})"
 }

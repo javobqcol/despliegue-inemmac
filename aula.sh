@@ -12,7 +12,7 @@ FILES_DIR="${SCRIPT_DIR}/files"
 # Valores por defecto genéricos (se sobreescriben al cargar aula.conf)
 SCHOOL_NAME="${SCHOOL_NAME:-Laboratorio de Informática}"
 LAB_SUBTITLE="${LAB_SUBTITLE:-Laboratorio de Tecnología e Informática}"
-DOMAIN="${DOMAIN:-aula.colegio.local}"
+DOMAIN="${DOMAIN:-ad.colegio.lan}"
 REALM="${REALM:-}"
 DC_HOSTNAME="${DC_HOSTNAME:-dc01}"
 DC_FQDN="${DC_FQDN:-}"

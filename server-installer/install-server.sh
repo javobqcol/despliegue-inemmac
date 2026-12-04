@@ -4,27 +4,108 @@
 # Licencia: GNU General Public License v3.0 o posterior (ver archivo LICENSE)
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/lib"
+MODULES_DIR="${SCRIPT_DIR}/modules"
+TEMPLATES_DIR="${SCRIPT_DIR}/templates"
+export SCRIPT_DIR LIB_DIR MODULES_DIR TEMPLATES_DIR
+
+# shellcheck source=/dev/null
+source "${LIB_DIR}/ui.sh"
+
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then
-    echo "ERROR: ejecuta este instalador como root (sudo ./install-server.sh)." >&2
+    ui_err "Este instalador necesita privilegios de administrador."
+    ui_info "Ejecútalo así:  sudo ./install-server.sh"
     exit 1
 fi
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-MODULES_DIR="${SCRIPT_DIR}/modules"
-TEMPLATES_DIR="${SCRIPT_DIR}/templates"
-export SCRIPT_DIR MODULES_DIR TEMPLATES_DIR
+ui_log_init
 
-# Autodetección básica de red actual para ofrecer valores sugeridos sensatos
-DEFAULT_IFACE=$(ip -o -4 route show to default 2>/dev/null | awk '{print $5; exit}' || true)
-[ -z "$DEFAULT_IFACE" ] && DEFAULT_IFACE=$(ip -o -4 addr show scope global 2>/dev/null | awk '{print $2; exit}' || echo "eth0")
-DEFAULT_CIDR=$(ip -o -4 addr show dev "$DEFAULT_IFACE" 2>/dev/null | awk '{print $4; exit}' || echo "192.168.10.10/24")
-DEFAULT_GW=$(ip -o -4 route show to default 2>/dev/null | awk '{print $3; exit}' || true)
+# ==============================================================================
+# PASO 0: COMPROBACIÓN PREVIA DEL SISTEMA (VM / SERVIDOR FÍSICO)
+# ==============================================================================
+preflight_checks() {
+    ui_banner
+    ui_section "Paso 0/5" "Comprobación previa del sistema" \
+        "Verificando sistema operativo, conectividad, recursos y herramientas básicas."
 
+    if [ -r /etc/os-release ]; then
+        # shellcheck source=/dev/null
+        source /etc/os-release
+        ui_info "Sistema detectado: ${C_WHITE}${PRETTY_NAME:-Linux}${C_RESET}"
+        case "${ID:-}" in
+            debian|ubuntu) ui_ok "Distribución compatible (${ID} ${VERSION_CODENAME:-})" ;;
+            *) ui_warn "Este instalador está optimizado para Debian 13 (Trixie); continuarás bajo tu criterio." ;;
+        esac
+    fi
+
+    local ram_mb disk_avail
+    ram_mb=$(awk '/MemTotal/ {printf "%.0f", $2/1024}' /proc/meminfo 2>/dev/null || echo "0")
+    disk_avail=$(df -h / | awk 'NR==2 {print $4}')
+    ui_info "Memoria RAM: ${C_WHITE}${ram_mb} MB${C_RESET}  •  Espacio libre en '/': ${C_WHITE}${disk_avail}${C_RESET}"
+    if [ "$ram_mb" -gt 0 ] && [ "$ram_mb" -lt 1800 ]; then
+        ui_warn "Tienes menos de 2 GB de RAM; se recomienda al menos 2-4 GB (activaremos ZRAM)."
+    fi
+
+    # Instalar dependencias mínimas para el asistente (en Debian NetInst mínimo puede faltar python3 o curl)
+    local missing_pre=()
+    command -v python3 >/dev/null 2>&1 || missing_pre+=(python3)
+    command -v ip >/dev/null 2>&1 || missing_pre+=(iproute2)
+    command -v curl >/dev/null 2>&1 || missing_pre+=(curl)
+    if [ "${#missing_pre[@]}" -gt 0 ]; then
+        ui_warn "Faltan herramientas mínimas para el asistente: ${missing_pre[*]}"
+        ui_run "Actualizando índices de paquetes (apt-get update)" apt-get update
+        ui_run "Instalando herramientas base (${missing_pre[*]})" env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing_pre[@]}" ca-certificates
+    else
+        ui_ok "Herramientas base disponibles (python3, iproute2, curl)"
+    fi
+
+    # Comprobar acceso a repositorios / internet
+    if curl -fsS --max-time 4 https://deb.debian.org >/dev/null 2>&1 || ping -c1 -W2 1.1.1.1 >/dev/null 2>&1; then
+        ui_ok "Conectividad a internet verificada"
+    else
+        ui_warn "No se detectó salida a internet (asegúrate de tener repositorios APT accesibles)."
+    fi
+
+    echo ""
+    ui_hint "Registro completo de esta instalación: ${INSTALL_LOG}"
+
+    # Autodetectar red después de asegurar que iproute2 está disponible
+    detect_network_defaults
+}
+
+# ==============================================================================
+# VARIABLES GLOBALES Y CÁLCULO DE RED
+# ==============================================================================
 DC_HOSTNAME="${DC_HOSTNAME:-dc01}"
-DOMAIN="${DOMAIN:-aula.colegio.local}"
-NET_IFACE="${NET_IFACE:-$DEFAULT_IFACE}"
-SERVER_CIDR="${SERVER_CIDR:-$DEFAULT_CIDR}"
+DOMAIN="${DOMAIN:-ad.colegio.lan}"
+REALM="${DOMAIN^^}"
+WORKGROUP="${WORKGROUP:-}"
+AD_ADMIN_PASS="${AD_ADMIN_PASS:-}"
+AD_PASS_AUTO="0"
+
+NET_IFACE="${NET_IFACE:-}"
+SERVER_CIDR="${SERVER_CIDR:-}"
+CONFIGURE_STATIC_IP="0"
+GATEWAY="${GATEWAY:-}"
+DHCP_START=""
+DHCP_END=""
 DNS_FORWARDER="${DNS_FORWARDER:-1.1.1.1}"
+
+detect_network_defaults() {
+    local def_iface def_cidr def_gw
+    def_iface=$(ip -o -4 route show to default 2>/dev/null | awk '{print $5; exit}' || true)
+    [ -z "$def_iface" ] && def_iface=$(ip -o link show 2>/dev/null | awk -F': ' '$2 != "lo" {print $2; exit}' | cut -d'@' -f1 || true)
+    [ -z "$def_iface" ] && def_iface="eth0"
+    def_cidr=$(ip -o -4 addr show dev "$def_iface" 2>/dev/null | awk '{print $4; exit}' || true)
+    [ -z "$def_cidr" ] && def_cidr="192.168.10.10/24"
+    def_gw=$(ip -o -4 route show to default 2>/dev/null | awk '{print $3; exit}' || true)
+
+    NET_IFACE="${NET_IFACE:-$def_iface}"
+    SERVER_CIDR="${SERVER_CIDR:-$def_cidr}"
+    GATEWAY="${GATEWAY:-$def_gw}"
+}
+
 SCHOOL_NAME="${SCHOOL_NAME:-Laboratorio de Informática}"
 HOST_PREFIX="${HOST_PREFIX:-LAB-}"
 TOTAL_PCS="${TOTAL_PCS:-25}"
@@ -32,46 +113,39 @@ EXEMPT_GROUP="${EXEMPT_GROUP:-Docentes}"
 ADMIN_USER="${ADMIN_USER:-}"
 API_PORT="${API_PORT:-8765}"
 
-echo "============================================================"
-echo "  AULA LIBRE — INSTALADOR MODULAR DE SERVIDOR (GPL v3)"
-echo "============================================================"
-echo "Presiona Enter para aceptar el valor sugerido entre [corchetes]."
-echo ""
+# Módulos: 1=Samba AD, 2=DHCP+DDNS, 3=Cockpit+Vigía+GPO, 4=FreeRADIUS (opt), 5=Pi-hole (opt)
+MOD_1=1
+MOD_2=1
+MOD_3=1
+MOD_4=0
+MOD_5=0
 
-echo "--- 1. Identidad del Servidor y Dominio Active Directory ---"
-read -r -p "Nombre corto del servidor (ej. dc01, srv-aula) [${DC_HOSTNAME}]: " inp; DC_HOSTNAME="${inp:-$DC_HOSTNAME}"
-DC_HOSTNAME="${DC_HOSTNAME%%.*}"
-read -r -p "Dominio DNS / Active Directory (ej. aula.colegio.local) [${DOMAIN}]: " inp; DOMAIN="${inp:-$DOMAIN}"
-DOMAIN="${DOMAIN,,}"
-REALM="${DOMAIN^^}"
-DEFAULT_WG=$(printf '%s' "${DOMAIN%%.*}" | tr '[:lower:]' '[:upper:]' | cut -c1-15)
-WORKGROUP="${WORKGROUP:-$DEFAULT_WG}"
-read -r -p "Workgroup NetBIOS (máx. 15 caracteres) [${WORKGROUP}]: " inp; WORKGROUP="${inp:-$WORKGROUP}"
-WORKGROUP="${WORKGROUP^^}"
-
-echo ""
-echo "--- 2. Red y Segmento LAN ---"
-read -r -p "Interfaz de red LAN [${NET_IFACE}]: " inp; NET_IFACE="${inp:-$NET_IFACE}"
-read -r -p "IP fija y máscara CIDR del servidor (ej. 192.168.10.10/24) [${SERVER_CIDR}]: " inp; SERVER_CIDR="${inp:-$SERVER_CIDR}"
-
-# Calcular automáticamente subred, máscara, broadcast y rango DHCP sugerido con Python ipaddress
-eval "$(python3 - "$SERVER_CIDR" "${DEFAULT_GW:-}" << 'PYNET'
+compute_network_vars() {
+    local cidr="$1"
+    local gw_in="${2:-}"
+    local py_out
+    if ! py_out=$(python3 - "$cidr" "$gw_in" << 'PYNET'
 import ipaddress, shlex, sys
 cidr = sys.argv[1].strip()
 gw_in = sys.argv[2].strip()
+if "/" not in cidr:
+    sys.stderr.write("Debes incluir la máscara CIDR (ej. /24 al final, como 192.168.10.10/24)\n")
+    sys.exit(1)
 try:
     iface = ipaddress.IPv4Interface(cidr)
 except ValueError as exc:
-    sys.stderr.write(f"ERROR: IP/CIDR inválida ({cidr}): {exc}\n")
+    sys.stderr.write(f"Dirección o máscara inválida: {exc}\n")
     sys.exit(1)
 net = iface.network
+if net.prefixlen > 30:
+    sys.stderr.write("La máscara CIDR es demasiado pequeña (usa /24, /23, /16, etc.)\n")
+    sys.exit(1)
 hosts = list(net.hosts())
-gw = gw_in if gw_in else (str(hosts[0]) if hosts else str(iface.ip))
-# Sugerir rango DHCP seguro evitando IP del servidor y gateway
+gw = gw_in if gw_in else str(hosts[0])
 start_idx = min(49, max(0, len(hosts) - 10))
 end_idx = min(219, max(start_idx, len(hosts) - 2))
-dhcp_start = str(hosts[start_idx]) if hosts else str(iface.ip)
-dhcp_end = str(hosts[end_idx]) if hosts else str(iface.ip)
+dhcp_start = str(hosts[start_idx])
+dhcp_end = str(hosts[end_idx])
 octs = str(net.network_address).split(".")
 if net.prefixlen >= 24:
     rev_zone = f"{octs[2]}.{octs[1]}.{octs[0]}.in-addr.arpa"
@@ -92,87 +166,441 @@ for k, v in {
 }.items():
     print(f"{k}={shlex.quote(v)}")
 PYNET
-)"
+    ); then
+        return 1
+    fi
+    eval "$py_out"
+    return 0
+}
 
-GATEWAY="${GATEWAY:-$SUGGESTED_GW}"
-DHCP_START="${DHCP_START:-$SUGGESTED_DHCP_START}"
-DHCP_END="${DHCP_END:-$SUGGESTED_DHCP_END}"
+# ==============================================================================
+# PASO 1: IDENTIDAD DEL SERVIDOR Y DOMINIO AD
+# ==============================================================================
+step_1_identity() {
+    ui_section "Paso 1/5" "Identidad del Servidor y Dominio Active Directory" \
+        "Define cómo se llamará el servidor y el dominio al que se unirán los equipos."
 
-echo "   -> Segmento detectado: ${SUBNET_ADDR}/${NET_PREFIX} (máscara ${NETMASK}, broadcast ${BROADCAST_ADDR})"
-read -r -p "Puerta de enlace / router [${GATEWAY}]: " inp; GATEWAY="${inp:-$GATEWAY}"
-read -r -p "Inicio rango DHCP [${DHCP_START}]: " inp; DHCP_START="${inp:-$DHCP_START}"
-read -r -p "Fin rango DHCP [${DHCP_END}]: " inp; DHCP_END="${inp:-$DHCP_END}"
-read -r -p "DNS forwarder externo (si no instalas Pi-hole) [${DNS_FORWARDER}]: " inp; DNS_FORWARDER="${inp:-$DNS_FORWARDER}"
+    while true; do
+        ui_ask DC_HOSTNAME "Nombre corto del servidor" "$DC_HOSTNAME" \
+            "Solo letras, números o guion (sin dominio). Ejemplos: dc01, srv-aula, ad01"
+        DC_HOSTNAME="${DC_HOSTNAME%%.*}"
+        DC_HOSTNAME="${DC_HOSTNAME,,}"
+        if [[ "$DC_HOSTNAME" =~ ^[a-z][a-z0-9-]{0,14}$ ]]; then
+            break
+        fi
+        ui_err "Nombre inválido. Usa letras/números/guion (máx. 15 caracteres), por ejemplo: dc01"
+    done
 
-echo ""
-echo "--- 3. Laboratorio y Nomenclatura de Equipos ---"
-echo "   Sugerencia de nombres: usa un prefijo corto + guion (ej. LAB-, PC-, AULA-, ARCH-)"
-echo "   Los equipos del salón deberán nombrarse ${HOST_PREFIX}01, ${HOST_PREFIX}02, ..., ${HOST_PREFIX}${TOTAL_PCS}."
-read -r -p "Nombre de la institución / laboratorio [${SCHOOL_NAME}]: " inp; SCHOOL_NAME="${inp:-$SCHOOL_NAME}"
-read -r -p "Prefijo de nombres para los equipos clientes [${HOST_PREFIX}]: " inp; HOST_PREFIX="${inp:-$HOST_PREFIX}"
-HOST_PREFIX="${HOST_PREFIX^^}"
-read -r -p "Cantidad total de equipos clientes [${TOTAL_PCS}]: " inp; TOTAL_PCS="${inp:-$TOTAL_PCS}"
-read -r -p "Grupo AD exento de bloqueos de Aula Vigía [${EXEMPT_GROUP}]: " inp; EXEMPT_GROUP="${inp:-$EXEMPT_GROUP}"
-read -r -p "Usuario docente/administrador adicional exento (opcional, vacío=ninguno) [${ADMIN_USER}]: " inp; ADMIN_USER="${inp:-$ADMIN_USER}"
-read -r -p "Puerto API REST de Aula Vigía [${API_PORT}]: " inp; API_PORT="${inp:-$API_PORT}"
+    echo ""
+    while true; do
+        ui_ask DOMAIN "Dominio DNS / Active Directory" "$DOMAIN" \
+            "Debe tener al menos un punto y NO terminar en '.local' (reservado para Avahi/mDNS). Ejemplos: ad.colegio.lan, aula.colegio.edu, ad.colegio.internal"
+        DOMAIN="${DOMAIN,,}"
+        if [[ "$DOMAIN" == *.local || "$DOMAIN" == "local" ]]; then
+            ui_err "¡No uses '.local' para el dominio AD! '.local' está reservado para Avahi (mDNS), esencial para resolver equipos por nombre antes de unirlos al dominio."
+            ui_hint "Usa mejor .lan, .edu o .internal (por ejemplo: ad.colegio.lan o aula.colegio.edu)."
+            continue
+        fi
+        if [[ "$DOMAIN" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]]; then
+            break
+        fi
+        ui_err "Dominio inválido. Ejemplo válido: ad.colegio.lan"
+    done
+    REALM="${DOMAIN^^}"
 
-export DC_HOSTNAME DOMAIN REALM WORKGROUP NET_IFACE SERVER_CIDR DC_IP NET_PREFIX \
+    echo ""
+    local auto_wg
+    auto_wg=$(printf '%s' "${DOMAIN%%.*}" | tr '[:lower:]' '[:upper:]' | cut -c1-15)
+    [ -z "$WORKGROUP" ] && WORKGROUP="$auto_wg"
+    while true; do
+        ui_ask WORKGROUP "Nombre corto NetBIOS (Workgroup)" "$WORKGROUP" \
+            "Se usa en inicios de sesión tipo ${auto_wg}\\usuario (máx. 15 caracteres sin puntos)"
+        WORKGROUP="${WORKGROUP^^}"
+        if [[ "$WORKGROUP" =~ ^[A-Z0-9_-]{1,15}$ ]]; then
+            break
+        fi
+        ui_err "Workgroup inválido (1 a 15 caracteres alfanuméricos, sin puntos)."
+    done
+
+    # Contraseña de Administrator AD (solo si aún no hay dominio provisionado)
+    if [ ! -f /var/lib/samba/private/sam.ldb ]; then
+        echo ""
+        ui_info "Contraseña para el administrador del dominio (${C_WHITE}Administrator@${REALM}${C_RESET}):"
+        ui_hint "Samba AD exige mínimo 8 caracteres combinando mayúsculas, minúsculas, números o símbolos."
+        printf '    %s[1]%s Escribir mi propia contraseña (recomendado)\n' "${C_CYAN}" "${C_RESET}"
+        printf '    %s[2]%s Generar una contraseña segura automáticamente\n' "${C_CYAN}" "${C_RESET}"
+        local pwd_opt=""
+        ui_ask pwd_opt "Elige una opción (1 o 2)" "1"
+        if [ "$pwd_opt" = "2" ]; then
+            AD_ADMIN_PASS="$(ui_gen_password 16)"
+            AD_PASS_AUTO="1"
+            ui_ok "Contraseña segura generada automáticamente (se mostrará al finalizar la instalación)."
+        else
+            AD_PASS_AUTO="0"
+            while true; do
+                local p1="" p2=""
+                printf '  %s?%s Contraseña de Administrator@%s: ' "${C_MAGENTA}" "${C_RESET}" "$REALM"
+                IFS= read -rs p1; echo ""
+                if ! ui_validate_ad_password "$p1"; then
+                    ui_err "No cumple complejidad AD: mínimo 8 caracteres con mayúsculas, minúsculas y números/símbolos."
+                    continue
+                fi
+                printf '  %s?%s Confirma la contraseña: ' "${C_MAGENTA}" "${C_RESET}"
+                IFS= read -rs p2; echo ""
+                if [ "$p1" != "$p2" ]; then
+                    ui_err "Las contraseñas no coinciden. Intenta nuevamente."
+                    continue
+                fi
+                AD_ADMIN_PASS="$p1"
+                ui_ok "Contraseña administrativa validada."
+                break
+            done
+        fi
+    else
+        ui_info "Ya existe un dominio en /var/lib/samba/private/sam.ldb (se conservará sin borrar usuarios)."
+    fi
+}
+
+# ==============================================================================
+# PASO 2: RED, INTERFAZ Y SEGMENTO IP
+# ==============================================================================
+step_2_network() {
+    ui_section "Paso 2/5" "Red, Interfaz y Segmento LAN" \
+        "Selecciona la tarjeta de red del servidor y su dirección IP fija."
+
+    mapfile -t IFACES < <(ip -o link show | awk -F': ' '$2 != "lo" {print $2}' | cut -d'@' -f1)
+    if [ "${#IFACES[@]}" -gt 0 ]; then
+        ui_info "Interfaces de red detectadas en esta máquina:"
+        local idx=1 default_idx=1
+        for dev in "${IFACES[@]}"; do
+            local st ip_cur
+            st=$(cat "/sys/class/net/${dev}/operstate" 2>/dev/null || echo "unknown")
+            ip_cur=$(ip -o -4 addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}' || true)
+            [ -z "$ip_cur" ] && ip_cur="sin IPv4"
+            local st_col="$C_GRAY"
+            [ "$st" = "up" ] && st_col="$C_GREEN"
+            printf '    %s[%d]%s %-14s %s(%-7s)%s  %s\n' "${C_CYAN}" "$idx" "${C_RESET}" "$dev" "$st_col" "${st^^}" "${C_RESET}" "$ip_cur"
+            [ "$dev" = "$NET_IFACE" ] && default_idx="$idx"
+            idx=$((idx + 1))
+        done
+        echo ""
+        local sel_idx=""
+        ui_ask sel_idx "Número de interfaz LAN a utilizar" "$default_idx"
+        if [[ "$sel_idx" =~ ^[0-9]+$ ]] && [ "$sel_idx" -ge 1 ] && [ "$sel_idx" -le "${#IFACES[@]}" ]; then
+            NET_IFACE="${IFACES[$((sel_idx - 1))]}"
+            local detected_cidr
+            detected_cidr=$(ip -o -4 addr show dev "$NET_IFACE" 2>/dev/null | awk '{print $4; exit}' || true)
+            [ -n "$detected_cidr" ] && SERVER_CIDR="$detected_cidr"
+        fi
+    else
+        ui_ask NET_IFACE "Nombre de la interfaz de red LAN" "$NET_IFACE"
+    fi
+    ui_ok "Interfaz seleccionada: ${NET_IFACE}"
+
+    echo ""
+    while true; do
+        ui_ask SERVER_CIDR "IP fija y máscara CIDR del servidor" "$SERVER_CIDR" \
+            "Incluye el prefijo de red. Ejemplos: 192.168.10.10/24, 10.0.20.10/24"
+        if compute_network_vars "$SERVER_CIDR" "$GATEWAY"; then
+            break
+        fi
+        ui_err "Revisa el formato (debe ser IP/prefijo, por ejemplo 192.168.10.10/24)."
+    done
+
+    ui_ok "Segmento calculado: ${SUBNET_ADDR}/${NET_PREFIX}  •  Máscara: ${NETMASK}  •  Broadcast: ${BROADCAST_ADDR}"
+    ui_hint "Zona DNS inversa calculada: ${REV_ZONE}"
+
+    echo ""
+    ui_ask GATEWAY "Puerta de enlace (IP del router)" "${GATEWAY:-$SUGGESTED_GW}" \
+        "IP del router que da salida a internet en este segmento."
+    ui_ask DNS_FORWARDER "Servidor DNS externo (forwarder)" "$DNS_FORWARDER" \
+        "Consultas externas cuando NO usas Pi-hole. Ejemplos: 1.1.1.1 (Cloudflare), 8.8.8.8 (Google)"
+
+    echo ""
+    ui_hint "En una VM con IP por DHCP del hipervisor (VirtualBox/Proxmox) puedes elegir 'N' si solo estás probando."
+    if ui_confirm "¿Deseas que el instalador configure esta IP fija (${DC_IP}/${NET_PREFIX}) en ${NET_IFACE}?" "N"; then
+        CONFIGURE_STATIC_IP="1"
+        ui_warn "Se aplicará la IP fija ${DC_IP}/${NET_PREFIX} al iniciar la instalación (si usas SSH en otra IP, la sesión cambiará)."
+    else
+        CONFIGURE_STATIC_IP="0"
+        ui_info "Se conservará la configuración de red actual del sistema."
+    fi
+}
+
+# ==============================================================================
+# PASO 3: LABORATORIO Y NOMENCLATURA DE EQUIPOS
+# ==============================================================================
+step_3_lab() {
+    ui_section "Paso 3/5" "Datos del Laboratorio y Nomenclatura de Equipos" \
+        "Personaliza el nombre del salón y cómo se llamarán los computadores clientes."
+
+    ui_ask SCHOOL_NAME "Nombre de la institución o laboratorio" "$SCHOOL_NAME" \
+        "Aparece en Cockpit (Aula Vigía) y en la pantalla de inicio de sesión."
+
+    echo ""
+    ui_ask HOST_PREFIX "Prefijo de nombres para las estaciones clientes" "$HOST_PREFIX" \
+        "Sugerencias: LAB- (LAB-01..25), PC- (PC-01..25), AULA- (AULA-01..25), ARCH- (ARCH-01..25)"
+    HOST_PREFIX="${HOST_PREFIX^^}"
+
+    echo ""
+    while true; do
+        ui_ask TOTAL_PCS "Cantidad total de equipos en el salón" "$TOTAL_PCS" \
+            "Ejemplo: 25 generará la cuadrícula ${HOST_PREFIX}01 hasta ${HOST_PREFIX}25"
+        if [[ "$TOTAL_PCS" =~ ^[0-9]+$ ]] && [ "$TOTAL_PCS" -ge 1 ] && [ "$TOTAL_PCS" -le 200 ]; then
+            break
+        fi
+        ui_err "Ingresa un número entre 1 y 200."
+    done
+
+    local last_n
+    last_n=$(printf '%02d' "$TOTAL_PCS")
+    ui_ok "Nomenclatura sugerida para unir equipos al dominio: ${HOST_PREFIX}01 a ${HOST_PREFIX}${last_n}"
+
+    echo ""
+    ui_ask EXEMPT_GROUP "Grupo AD exento de bloqueos (docentes)" "$EXEMPT_GROUP" \
+        "Los miembros de este grupo nunca serán bloqueados ni monitoreados por Aula Vigía."
+    ui_ask ADMIN_USER "Usuario docente/admin adicional (opcional)" "$ADMIN_USER" \
+        "Déjalo vacío si solo usarás el grupo '${EXEMPT_GROUP}'."
+    ui_ask API_PORT "Puerto del servidor REST Aula Vigía" "$API_PORT" \
+        "Por defecto 8765 (debe coincidir con SERVER_URL en los equipos clientes)."
+}
+
+# ==============================================================================
+# PASO 4: SELECCIÓN INTERACTIVA DE MÓDULOS (NÚCLEO + OPCIONALES)
+# ==============================================================================
+step_4_modules() {
+    while true; do
+        ui_section "Paso 4/5" "Selección de Módulos a Instalar" \
+            "Escribe el número (1-5) para activar/desactivar un módulo, o pulsa Enter para continuar."
+
+        local s1 s2 s3 s4 s5
+        [ "$MOD_1" = "1" ] && s1="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s1="${C_GRAY}[  apagado] ${C_RESET}"
+        [ "$MOD_2" = "1" ] && s2="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s2="${C_GRAY}[  apagado] ${C_RESET}"
+        [ "$MOD_3" = "1" ] && s3="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s3="${C_GRAY}[  apagado] ${C_RESET}"
+        [ "$MOD_4" = "1" ] && s4="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s4="${C_GRAY}[  apagado] ${C_RESET}"
+        [ "$MOD_5" = "1" ] && s5="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s5="${C_GRAY}[  apagado] ${C_RESET}"
+
+        printf '  %s[1]%s %s %sNÚCLEO  %s  Samba AD DC + Avahi mDNS (*.local) + OUs + Shares + ZRAM + SMART\n' \
+            "${C_CYAN}" "${C_RESET}" "$s1" "${C_BLUE}" "${C_RESET}"
+        printf '  %s[2]%s %s %sNÚCLEO  %s  Servidor DHCP + DDNS automático a Samba AD\n' \
+            "${C_CYAN}" "${C_RESET}" "$s2" "${C_BLUE}" "${C_RESET}"
+        printf '      %s⚠ Si pruebas en una VM conectada a una red que YA tiene DHCP, desactiva [2].%s\n' "${C_YELLOW}" "${C_RESET}"
+        printf '  %s[3]%s %s %sNÚCLEO  %s  Cockpit (:9090) + Aula Vigía (tmpfs SSD) + Políticas AD (GPO)\n' \
+            "${C_CYAN}" "${C_RESET}" "$s3" "${C_BLUE}" "${C_RESET}"
+        printf '  %s[4]%s %s %sOPCIONAL%s  FreeRADIUS 3.0 (autenticación Wi-Fi 802.1X contra Samba AD)\n' \
+            "${C_CYAN}" "${C_RESET}" "$s4" "${C_MAGENTA}" "${C_RESET}"
+        printf '  %s[5]%s %s %sOPCIONAL%s  Pi-hole (filtro de publicidad/dominios DNS en puerto :5300)\n' \
+            "${C_CYAN}" "${C_RESET}" "$s5" "${C_MAGENTA}" "${C_RESET}"
+
+        echo ""
+        printf '  %s?%s Número a alternar (1-5) o pulsa %sEnter%s para continuar: ' "${C_MAGENTA}" "${C_RESET}" "${C_GREEN}" "${C_RESET}"
+        local choice=""
+        IFS= read -r choice || true
+        case "$choice" in
+            1) MOD_1=$((1 - MOD_1)) ;;
+            2) MOD_2=$((1 - MOD_2)) ;;
+            3) MOD_3=$((1 - MOD_3)) ;;
+            4) MOD_4=$((1 - MOD_4)) ;;
+            5) MOD_5=$((1 - MOD_5)) ;;
+            ""|c|C)
+                if [ $((MOD_1 + MOD_2 + MOD_3 + MOD_4 + MOD_5)) -eq 0 ]; then
+                    ui_err "Debes dejar al menos un módulo activo."
+                    sleep 1
+                    continue
+                fi
+                break
+                ;;
+            *) ui_warn "Opción no reconocida. Usa 1, 2, 3, 4, 5 o Enter." ;;
+        esac
+    done
+
+    # Si DHCP está activo, confirmar rango DHCP
+    if [ "$MOD_2" = "1" ]; then
+        echo ""
+        ui_info "Configuración del rango DHCP (se evita automáticamente la IP del servidor ${DC_IP}):"
+        ui_ask DHCP_START "Primera IP entregada por DHCP" "${DHCP_START:-$SUGGESTED_DHCP_START}"
+        ui_ask DHCP_END "Última IP entregada por DHCP" "${DHCP_END:-$SUGGESTED_DHCP_END}"
+    fi
+}
+
+# ==============================================================================
+# CONFIGURACIÓN OPCIONAL DE IP FIJA EN DEBIAN 13
+# ==============================================================================
+apply_static_ip_if_requested() {
+    [ "$CONFIGURE_STATIC_IP" = "1" ] || return 0
+    ui_section "Red" "Aplicando dirección IP fija (${DC_IP}/${NET_PREFIX} en ${NET_IFACE})"
+
+    if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager 2>/dev/null; then
+        local conn_name
+        conn_name=$(nmcli -t -f NAME,DEVICE con show --active 2>/dev/null | awk -F: -v d="$NET_IFACE" '$2==d {print $1; exit}')
+        if [ -n "$conn_name" ]; then
+            ui_run "Configurando IP fija en NetworkManager (${conn_name})" \
+                nmcli con mod "$conn_name" ipv4.method manual ipv4.addresses "${DC_IP}/${NET_PREFIX}" ipv4.gateway "$GATEWAY" ipv4.dns "${DC_IP} ${DNS_FORWARDER}"
+            ui_run "Reactivando conexión ${conn_name}" nmcli con up "$conn_name"
+            return 0
+        fi
+    fi
+
+    if systemctl is-active --quiet systemd-networkd 2>/dev/null; then
+        mkdir -p /etc/systemd/network
+        cat << EOF_NETD > "/etc/systemd/network/10-aula-${NET_IFACE}.network"
+[Match]
+Name=${NET_IFACE}
+
+[Network]
+Address=${DC_IP}/${NET_PREFIX}
+Gateway=${GATEWAY}
+DNS=127.0.0.1
+DNS=${DNS_FORWARDER}
+EOF_NETD
+        ui_run "Reiniciando systemd-networkd" systemctl restart systemd-networkd
+        return 0
+    fi
+
+    if [ -f /etc/network/interfaces ]; then
+        cp -f /etc/network/interfaces "/etc/network/interfaces.bak.$(date +%s)"
+        mkdir -p /etc/network/interfaces.d
+        grep -q "source /etc/network/interfaces.d/\*" /etc/network/interfaces || echo "source /etc/network/interfaces.d/*" >> /etc/network/interfaces
+        sed -i "/^[[:space:]]*allow-hotplug[[:space:]]\+${NET_IFACE}/d; /^[[:space:]]*auto[[:space:]]\+${NET_IFACE}/d; /^[[:space:]]*iface[[:space:]]\+${NET_IFACE}[[:space:]]/d" /etc/network/interfaces
+        cat << EOF_IFUP > "/etc/network/interfaces.d/50-aula-${NET_IFACE}"
+auto ${NET_IFACE}
+iface ${NET_IFACE} inet static
+    address ${DC_IP}/${NET_PREFIX}
+    gateway ${GATEWAY}
+    dns-nameservers 127.0.0.1 ${DNS_FORWARDER}
+    dns-search ${DOMAIN}
+EOF_IFUP
+        ui_run "Aplicando interfaz ${NET_IFACE} (ifupdown)" bash -c "ifdown '${NET_IFACE}' 2>/dev/null || true; ifup '${NET_IFACE}'"
+    else
+        ui_warn "No se detectó NetworkManager, systemd-networkd ni ifupdown; configura ${DC_IP}/${NET_PREFIX} manualmente."
+    fi
+}
+
+# ==============================================================================
+# PASO 5: RESUMEN EDITABLE Y CONFIRMACIÓN
+# ==============================================================================
+step_5_review_and_confirm() {
+    while true; do
+        local last_n mods_label=""
+        last_n=$(printf '%02d' "$TOTAL_PCS")
+        [ "$MOD_1" = "1" ] && mods_label+="Samba-AD "
+        [ "$MOD_2" = "1" ] && mods_label+="DHCP+DDNS "
+        [ "$MOD_3" = "1" ] && mods_label+="Cockpit+Vigía+GPO "
+        [ "$MOD_4" = "1" ] && mods_label+="FreeRADIUS "
+        [ "$MOD_5" = "1" ] && mods_label+="Pi-hole "
+
+        ui_section "Paso 5/5" "Resumen de Instalación" \
+            "Revisa todo antes de modificar el sistema. Puedes editar cualquier sección."
+
+        printf '  %s╭────────────────────────────────────────────────────────────────────%s\n' "${C_CYAN}" "${C_RESET}"
+        ui_box_line "Institución" "${SCHOOL_NAME}"
+        ui_box_line "Servidor FQDN" "${DC_HOSTNAME}.${DOMAIN}"
+        ui_box_line "Dominio AD" "${REALM} (Workgroup: ${WORKGROUP})"
+        ui_box_line "Interfaz / IP" "${NET_IFACE} → ${DC_IP}/${NET_PREFIX} (GW: ${GATEWAY})"
+        ui_box_line "IP fija auto" "$([ "$CONFIGURE_STATIC_IP" = "1" ] && echo "Sí (se aplicará ahora)" || echo "No (conservar actual)")"
+        if [ "$MOD_2" = "1" ]; then
+            ui_box_line "Rango DHCP" "${DHCP_START} - ${DHCP_END} (Zona: ${REV_ZONE})"
+        fi
+        ui_box_line "Equipos clientes" "${HOST_PREFIX}01 .. ${HOST_PREFIX}${last_n} (${TOTAL_PCS} estaciones)"
+        ui_box_line "Exentos Vigía" "Grupo '${EXEMPT_GROUP}'${ADMIN_USER:+ + usuario '${ADMIN_USER}'}"
+        ui_box_line "Módulos" "${mods_label}"
+        printf '  %s╰────────────────────────────────────────────────────────────────────%s\n' "${C_CYAN}" "${C_RESET}"
+
+        echo ""
+        printf '  %s[S]%s Iniciar instalación   %s[1]%s Identidad   %s[2]%s Red   %s[3]%s Lab   %s[4]%s Módulos   %s[0]%s Cancelar\n' \
+            "${C_GREEN}" "${C_RESET}" "${C_CYAN}" "${C_RESET}" "${C_CYAN}" "${C_RESET}" \
+            "${C_CYAN}" "${C_RESET}" "${C_CYAN}" "${C_RESET}" "${C_RED}" "${C_RESET}"
+        echo ""
+        local act=""
+        ui_ask act "Acción" "S"
+        case "$act" in
+            s|S|si|SI|y|Y) return 0 ;;
+            1) step_1_identity ;;
+            2) step_2_network ;;
+            3) step_3_lab ;;
+            4) step_4_modules ;;
+            0|q|Q) ui_warn "Instalación cancelada sin realizar cambios."; exit 0 ;;
+            *) ui_warn "Elige S, 1, 2, 3, 4 o 0." ;;
+        esac
+    done
+}
+
+# ==============================================================================
+# VERIFICACIÓN FINAL DE SALUD
+# ==============================================================================
+final_health_check() {
+    ui_section "Verificación" "Comprobación final de servicios" \
+        "Validando que cada componente instalado esté arriba y respondiendo."
+
+    check_svc() {
+        local svc="$1" label="$2"
+        if systemctl is-active --quiet "$svc" 2>/dev/null; then
+            ui_ok "${label} (${svc}: activo)"
+        else
+            ui_err "${label} (${svc}: INACTIVO — revisa: journalctl -u ${svc} -n 30)"
+        fi
+    }
+
+    [ "$MOD_1" = "1" ] && {
+        check_svc samba-ad-dc "Samba Active Directory DC"
+        check_svc avahi-daemon "Avahi mDNS (resolución *.local)"
+        if host -t SRV "_ldap._tcp.${DOMAIN}" 127.0.0.1 >/dev/null 2>&1; then
+            ui_ok "DNS interno AD resuelve _ldap._tcp.${DOMAIN}"
+        else
+            ui_warn "DNS _ldap._tcp.${DOMAIN} aún no respondió (revisa /etc/resolv.conf)"
+        fi
+    }
+    [ "$MOD_2" = "1" ] && check_svc isc-dhcp-server "Servidor DHCP + DDNS"
+    [ "$MOD_3" = "1" ] && {
+        check_svc cockpit.socket "Cockpit Web (:9090)"
+        check_svc aula-vigia.service "Servidor REST Aula Vigía (:${API_PORT})"
+        if curl -fsS --max-time 3 "http://127.0.0.1:${API_PORT}/api/config" >/dev/null 2>&1; then
+            ui_ok "API REST responde correctamente en http://127.0.0.1:${API_PORT}/api/config"
+        else
+            ui_err "La API de Aula Vigía no respondió en :${API_PORT}"
+        fi
+        if mountpoint -q /opt/aula-libre/data/screens; then
+            ui_ok "Capturas de pantalla montadas en RAM (tmpfs 32M — SSD protegido)"
+        fi
+    }
+    [ "$MOD_4" = "1" ] && check_svc freeradius "FreeRADIUS 3.0 (802.1X)"
+    [ "$MOD_5" = "1" ] && check_svc pihole-FTL "Pi-hole DNS (:5300)"
+
+    local last_n
+    last_n=$(printf '%02d' "$TOTAL_PCS")
+    echo ""
+    printf '%s\n' "${C_GREEN}╭──────────────────────────────────────────────────────────────────────╮${C_RESET}"
+    printf '%s\n' "${C_GREEN}│${C_RESET}  ${C_BOLD}${C_WHITE}✔ INSTALACIÓN DE AULA LIBRE COMPLETADA${C_RESET}                             ${C_GREEN}│${C_RESET}"
+    printf '%s\n' "${C_GREEN}╰──────────────────────────────────────────────────────────────────────╯${C_RESET}"
+    ui_box_line "Panel Cockpit" "https://${DC_IP}:9090  (o https://${DC_HOSTNAME}.local:9090)"
+    ui_box_line "API Aula Vigía" "http://${DC_IP}:${API_PORT}"
+    ui_box_line "Dominio AD" "${REALM} (Admin: Administrator@${REALM})"
+    if [ "$AD_PASS_AUTO" = "1" ] && [ -n "$AD_ADMIN_PASS" ]; then
+        ui_box_line "Clave generada" "${AD_ADMIN_PASS}  (¡ANÓTALA AHORA!)"
+    fi
+    ui_box_line "Nombres equipos" "${HOST_PREFIX}01 .. ${HOST_PREFIX}${last_n}"
+    ui_box_line "Config cliente" "/opt/aula-libre/aula-cliente.conf"
+    ui_box_line "Log completo" "${INSTALL_LOG}"
+    echo ""
+    ui_info "Siguiente paso: entra a ${C_CYAN}https://${DC_IP}:9090${C_RESET}, activa 'Acceso administrativo' y abre ${C_WHITE}Políticas AD (GPO)${C_RESET} y ${C_WHITE}Aula Vigía v2${C_RESET}."
+    echo ""
+}
+
+# ==============================================================================
+# FLUJO PRINCIPAL
+# ==============================================================================
+preflight_checks
+step_1_identity
+step_2_network
+step_3_lab
+step_4_modules
+step_5_review_and_confirm
+
+export DC_HOSTNAME DOMAIN REALM WORKGROUP AD_ADMIN_PASS NET_IFACE SERVER_CIDR DC_IP NET_PREFIX \
        SUBNET_ADDR NETMASK BROADCAST_ADDR REV_ZONE GATEWAY DHCP_START DHCP_END \
        DNS_FORWARDER SCHOOL_NAME HOST_PREFIX TOTAL_PCS EXEMPT_GROUP ADMIN_USER API_PORT
 
-# Selección interactiva de módulos (Núcleo + Opcionales)
-SELECTED=""
-if command -v whiptail >/dev/null 2>&1; then
-    SELECTED=$(whiptail --title "AULA LIBRE — SELECCIÓN DE MÓDULOS DEL SERVIDOR" \
-        --checklist "Espacio para marcar/desmarcar • Enter para continuar" 18 78 5 \
-        "1" "[NÚCLEO]   Samba AD DC + Shares + ZRAM + SMART" ON \
-        "2" "[NÚCLEO]   Servidor DHCP + DDNS automático a Samba AD" ON \
-        "3" "[NÚCLEO]   Cockpit + Aula Vigía (tmpfs SSD) + Políticas AD (GPO)" ON \
-        "4" "[OPCIONAL] FreeRADIUS (Wi-Fi 802.1X contra Samba AD)" OFF \
-        "5" "[OPCIONAL] Pi-hole (Filtro DNS en puerto :5300)" OFF \
-        3>&1 1>&2 2>&3) || { echo "Instalación cancelada."; exit 0; }
-    SELECTED=$(printf '%s\n' "$SELECTED" | tr -d '"')
-else
-    echo ""
-    echo "Elige los módulos a instalar:"
-    for pair in \
-        "1:N:Samba AD DC + Shares + ZRAM + SMART (NÚCLEO):S" \
-        "2:N:Servidor DHCP + DDNS automático (NÚCLEO):S" \
-        "3:N:Cockpit + Aula Vigía (tmpfs) + Políticas AD GPO (NÚCLEO):S" \
-        "4:O:FreeRADIUS contra Samba AD (OPCIONAL):N" \
-        "5:O:Pi-hole en puerto :5300 (OPCIONAL):N"
-    do
-        IFS=':' read -r num _kind label def <<< "$pair"
-        read -r -p "  ¿Instalar [${num}] ${label}? [${def}]: " ans
-        ans="${ans:-$def}"
-        case "$ans" in s|S|y|Y|si|SI) SELECTED="${SELECTED} ${num}" ;; esac
-    done
-fi
-
-if [ -z "${SELECTED// /}" ]; then
-    echo "No seleccionaste ningún módulo. Saliendo."
-    exit 0
-fi
-
-LAST_NUM=$(printf '%02d' "$TOTAL_PCS")
-echo ""
-echo "============================================================"
-echo "  RESUMEN DE INSTALACIÓN"
-echo "============================================================"
-echo "  Institución: ${SCHOOL_NAME}"
-echo "  Servidor:    ${DC_HOSTNAME}.${DOMAIN} (${DC_IP}/${NET_PREFIX} en ${NET_IFACE})"
-echo "  Dominio AD:  ${REALM} (Workgroup: ${WORKGROUP})"
-echo "  Segmento:    ${SUBNET_ADDR}/${NET_PREFIX} • GW: ${GATEWAY}"
-echo "  Rango DHCP:  ${DHCP_START} - ${DHCP_END} (Zona inversa: ${REV_ZONE})"
-echo "  Equipos:     ${HOST_PREFIX}01 a ${HOST_PREFIX}${LAST_NUM} (${TOTAL_PCS} estaciones)"
-echo "  Exentos:     Grupo '${EXEMPT_GROUP}'${ADMIN_USER:+ + usuario '${ADMIN_USER}'}"
-echo "  Módulos:    ${SELECTED}"
-echo "============================================================"
-read -r -p "¿Confirmas iniciar la instalación? [s/N]: " CONF
-case "$CONF" in
-    s|S|si|SI|sí|SÍ|y|Y) ;;
-    *) echo "Operación cancelada."; exit 0 ;;
-esac
+apply_static_ip_if_requested
 
 for mod in \
     "01-base-samba-ad.sh" \
@@ -185,34 +613,37 @@ do
     source "${MODULES_DIR}/${mod}"
 done
 
-for m in $SELECTED; do
-    case "$m" in
-        1) run_mod_01_samba_ad ;;
-        2) run_mod_02_dhcp_ddns ;;
-        3) run_mod_03_cockpit_aula ;;
-        4) run_mod_04_freeradius ;;
-        5) run_mod_05_pihole ;;
-    esac
-done
+[ "$MOD_1" = "1" ] && run_mod_01_samba_ad
+[ "$MOD_2" = "1" ] && run_mod_02_dhcp_ddns
+[ "$MOD_3" = "1" ] && run_mod_03_cockpit_aula
+[ "$MOD_4" = "1" ] && run_mod_04_freeradius
+[ "$MOD_5" = "1" ] && run_mod_05_pihole
 
 # Generar archivo aula.conf sugerido para el orquestador cliente (aula.sh)
 mkdir -p /opt/aula-libre
 cat << EOF_CLIENT_CONF > /opt/aula-libre/aula-cliente.conf
 # Copia este archivo como 'aula.conf' junto a aula.sh en tu equipo de administración
+SCHOOL_NAME="${SCHOOL_NAME}"
+LAB_SUBTITLE="Laboratorio de Tecnología e Informática"
+SDDM_THEME_ID="aula-libre"
+DOMAIN="${DOMAIN}"
+REALM="${REALM}"
+DC_HOSTNAME="${DC_HOSTNAME}"
+DC_FQDN="${DC_HOSTNAME}.${DOMAIN}"
+SERVER_IP="${DC_IP}"
+API_PORT="${API_PORT}"
 SERVER_URL="http://${DC_IP}:${API_PORT}"
-EQUIPOS_TOTAL=${TOTAL_PCS}
 HOST_PREFIX="${HOST_PREFIX}"
+EQUIPOS_TOTAL=${TOTAL_PCS}
 USUARIO="estudiante"
+DC_SSH_USER="${SUDO_USER:-root}"
+TIMEZONE="America/Bogota"
+KEYMAP_CONSOLE="la-latin1"
+KEYMAP_X11="latam"
+LOCALE="es_CO.UTF-8"
+AGENTE_VER="2.5-gpo"
 EOF_CLIENT_CONF
 chmod 0644 /opt/aula-libre/aula-cliente.conf
 
-echo ""
-echo "============================================================"
-echo "  ✔ INSTALACIÓN DEL SERVIDOR FINALIZADA"
-echo "============================================================"
-echo "  - Cockpit Web:      https://${DC_IP}:9090"
-echo "  - Aula Vigía API:   http://${DC_IP}:${API_PORT}/api/config"
-echo "  - Nombres equipos:  ${HOST_PREFIX}01 .. ${HOST_PREFIX}${LAST_NUM}"
-echo "  - Config cliente:   /opt/aula-libre/aula-cliente.conf"
-echo "  - Salud SSD:        sudo smartctl -H /dev/sda"
-echo "============================================================"
+final_health_check
+unset AD_ADMIN_PASS

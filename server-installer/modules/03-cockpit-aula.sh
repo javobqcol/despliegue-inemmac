@@ -3,13 +3,12 @@
 # Módulo 03 (Núcleo): Cockpit + Aula Vigía v2 (con tmpfs 32M para cuidar SSD) + Políticas AD (GPO)
 
 run_mod_03_cockpit_aula() {
-    echo ""
-    echo "============================================================"
-    echo "  [3/5] COCKPIT + AULA VIGÍA v2 + POLÍTICAS AD (GPO)"
-    echo "============================================================"
+    ui_section "Módulo 3/5" "Cockpit Web + Aula Vigía v2 + Políticas AD (GPO)" \
+        "Instalando panel web de administración, servidor REST y protección de SSD con tmpfs."
 
     export DEBIAN_FRONTEND=noninteractive
-    apt-get install -y cockpit python3 python3-pil
+    ui_run "Instalando Cockpit y Pillow (para miniaturas rápidas de wallpapers)" \
+        apt-get install -y cockpit python3 python3-pil
 
     mkdir -p \
         /opt/aula-libre/server \
@@ -19,7 +18,7 @@ run_mod_03_cockpit_aula() {
         /usr/share/cockpit/aula-vigia \
         /usr/share/cockpit/aula-gpo
 
-    # Configuración general de Aula Libre (leída dinámicamente por Vigía y Cockpit GPO)
+    ui_step "Generando /opt/aula-libre/aula.conf"
     cat << EOF_CONF > /opt/aula-libre/aula.conf
 # Configuración general de Aula Libre v2.0
 SCHOOL_NAME="${SCHOOL_NAME}"
@@ -35,26 +34,27 @@ ADMIN_USER="${ADMIN_USER}"
 REFRESH_SECONDS=5
 EOF_CONF
     chmod 0644 /opt/aula-libre/aula.conf
+    ui_ok "/opt/aula-libre/aula.conf creado"
 
-    # Instalar servidor REST Vigía y perfiles
+    ui_step "Instalando servidor REST Aula Vigía y servicio systemd"
     install -m 0755 -o root -g root "${TEMPLATES_DIR}/vigia-server.py" /opt/aula-libre/server/vigia-server.py
     if [ ! -f /opt/aula-libre/policies/profiles.json ]; then
         install -m 0644 -o root -g root "${TEMPLATES_DIR}/profiles.json" /opt/aula-libre/policies/profiles.json
         sed -i "s|__SERVER_IP__|${DC_IP}|g" /opt/aula-libre/policies/profiles.json
     fi
     install -m 0644 -o root -g root "${TEMPLATES_DIR}/aula-vigia.service" /etc/systemd/system/aula-vigia.service
+    ui_ok "vigia-server.py y aula-vigia.service instalados"
 
-    # Proteger el SSD: montar /opt/aula-libre/data/screens en RAM (tmpfs 32M)
+    ui_step "Configurando tmpfs (32 MB en RAM) para /opt/aula-libre/data/screens (protección SSD)"
     if ! grep -q "/opt/aula-libre/data/screens" /etc/fstab; then
         echo "tmpfs /opt/aula-libre/data/screens tmpfs defaults,noatime,nosuid,nodev,size=32M,mode=0755 0 0" >> /etc/fstab
     fi
     systemctl daemon-reload
     mountpoint -q /opt/aula-libre/data/screens || mount /opt/aula-libre/data/screens
+    ui_ok "Capturas en vivo montadas en RAM (tmpfs 32M)"
 
-    # Limpiar copias antiguas en /usr/local/share/cockpit si existieran
+    ui_step "Instalando plugins de Cockpit (Aula Vigía v2 + Políticas AD GPO)"
     rm -rf /usr/local/share/cockpit/aula-vigia /usr/local/share/cockpit/aula-gpo
-
-    # Instalar plugins de Cockpit
     cp -f "${TEMPLATES_DIR}/cockpit/aula-vigia/"* /usr/share/cockpit/aula-vigia/
     cp -f "${TEMPLATES_DIR}/cockpit/aula-gpo/"* /usr/share/cockpit/aula-gpo/
 
@@ -63,11 +63,11 @@ EOF_CONF
     chmod 0755 /usr/share/cockpit/aula-vigia/poweroff-auth.py
     chmod 0644 /usr/share/cockpit/aula-gpo/{index.html,style.css,app.js,manifest.json}
     chmod 0755 /usr/share/cockpit/aula-gpo/backend.py
+    ui_ok "Plugins de Cockpit instalados en /usr/share/cockpit/"
 
-    systemctl enable --now cockpit.socket
-    systemctl enable --now aula-vigia.service
-    systemctl restart aula-vigia.service
-    systemctl try-restart cockpit.service 2>/dev/null || true
+    ui_run "Activando cockpit.socket y aula-vigia.service" \
+        bash -c "systemctl enable --now cockpit.socket && systemctl enable --now aula-vigia.service && systemctl restart aula-vigia.service"
+    systemctl try-restart cockpit.service >> "$INSTALL_LOG" 2>&1 || true
 
-    echo "✔ Módulo 03 completado: Cockpit en https://${DC_IP}:9090 y Aula Vigía en puerto ${API_PORT}."
+    ui_ok "Módulo 3 completado: Cockpit en https://${DC_IP}:9090 y Aula Vigía en puerto ${API_PORT}"
 }

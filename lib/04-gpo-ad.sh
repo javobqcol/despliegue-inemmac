@@ -6,7 +6,7 @@ payload_gpo_ad() {
 cat << 'GPOADSCRIPT'
 set -e
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
-DOMAIN="${DOMAIN:-aula.colegio.local}"
+DOMAIN="${DOMAIN:-ad.colegio.lan}"
 REALM="${REALM:-${DOMAIN^^}}"
 SERVER_IP="${SERVER_IP:-192.168.10.10}"
 SERVER_URL="${SERVER_URL:-http://${SERVER_IP}:8765}"

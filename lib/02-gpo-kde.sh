@@ -6,7 +6,7 @@ payload_gpo() {
 cat << 'GPOSCRIPT'
 set -e
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
-DOMAIN="${DOMAIN:-aula.colegio.local}"
+DOMAIN="${DOMAIN:-ad.colegio.lan}"
 REALM="${REALM:-${DOMAIN^^}}"
 DC_FQDN="${DC_FQDN:-dc01.${DOMAIN}}"
 echo "[$EQ_NAME] Aplicando políticas KDE (GPO) y desactivando KWallet..."

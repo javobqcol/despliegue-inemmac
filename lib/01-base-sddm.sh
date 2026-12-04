@@ -8,7 +8,7 @@ set -e
 EQ_NAME=$(uname -n | cut -d. -f1)
 SCHOOL_NAME="${SCHOOL_NAME:-Laboratorio de Informática}"
 LAB_SUBTITLE="${LAB_SUBTITLE:-Laboratorio de Tecnología e Informática}"
-DOMAIN="${DOMAIN:-aula.colegio.local}"
+DOMAIN="${DOMAIN:-ad.colegio.lan}"
 REALM="${REALM:-${DOMAIN^^}}"
 DC_FQDN="${DC_FQDN:-dc01.${DOMAIN}}"
 TIMEZONE="${TIMEZONE:-America/Bogota}"
@@ -26,7 +26,11 @@ localectl set-keymap "$KEYMAP_CONSOLE" 2>/dev/null || true
 localectl set-x11-keymap "$KEYMAP_X11" 2>/dev/null || true
 localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 
-pacman -S --noconfirm --needed sddm sddm-kcm >/dev/null
+pacman -S --noconfirm --needed sddm sddm-kcm avahi nss-mdns >/dev/null
+if [ -f /etc/nsswitch.conf ] && ! grep -qE '^hosts:.*mdns(_minimal|4_minimal)' /etc/nsswitch.conf; then
+    sed -i -E 's/^hosts:[[:space:]]*mymachines[[:space:]]+/hosts: mymachines mdns_minimal [NOTFOUND=return] /; t; s/^hosts:[[:space:]]*files[[:space:]]+/hosts: files mdns_minimal [NOTFOUND=return] /' /etc/nsswitch.conf
+fi
+systemctl enable --now avahi-daemon.service 2>/dev/null || true
 
 THEME_DIR="/usr/share/sddm/themes/${SDDM_THEME_ID}"
 BG_DIR="/usr/local/share/backgrounds"
@@ -325,9 +329,9 @@ cat << 'EOF_SYNC_SH' > /usr/local/bin/aula-sddm-wallpaper.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
-DC_FQDN="dc01.aula.colegio.local"
-DOMAIN="aula.colegio.local"
-REALM="AULA.COLEGIO.LOCAL"
+DC_FQDN="dc01.ad.colegio.lan"
+DOMAIN="ad.colegio.lan"
+REALM="AD.COLEGIO.LAN"
 [ -r /etc/aula-gpo-ad/sddm-sync.conf ] && source /etc/aula-gpo-ad/sddm-sync.conf
 SHARE_WP="//${DC_FQDN}/wallpaper"
 SHARE_SYSVOL="//${DC_FQDN}/sysvol"

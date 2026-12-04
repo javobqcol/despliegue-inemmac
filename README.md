@@ -115,7 +115,7 @@ sudo ./install-server.sh
 ```
 
 **Qué solicita el asistente:**
-- Nombre corto del servidor (ej. `dc01`), dominio AD (ej. `aula.colegio.local`) y workgroup NetBIOS (ej. `AULA`).
+- Nombre corto del servidor (ej. `dc01`), dominio AD (ej. `ad.colegio.lan` — **no uses `.local`**, reservado para Avahi/mDNS) y workgroup NetBIOS (ej. `AD`).
 - Interfaz LAN e IP/máscara en formato CIDR (ej. `192.168.10.10/24` — calcula automáticamente subred, máscara, broadcast, gateway sugerido, rango DHCP y zona inversa DNS).
 - Nombre de la institución, prefijo sugerido de nombres de equipos (ej. `LAB-` → `LAB-01..LAB-25`), cantidad de equipos y grupo exento (`Docentes`).
 - **Selección modular:**
@@ -146,7 +146,7 @@ Variables principales de `aula.conf` *(archivo ignorado en Git para proteger tus
 | Variable | Descripción | Ejemplo |
 | --- | --- | --- |
 | `SCHOOL_NAME` | Nombre mostrado en consola y login SDDM | `"Colegio Técnico Central"` |
-| `DOMAIN` / `REALM` | Dominio AD y Realm Kerberos | `"aula.colegio.local"` |
+| `DOMAIN` / `REALM` | Dominio AD y Realm Kerberos (no usar `.local`, reservado para Avahi) | `"ad.colegio.lan"` |
 | `DC_HOSTNAME` / `SERVER_IP` | Nombre corto e IP fija del servidor | `"dc01"` / `"192.168.10.10"` |
 | `HOST_PREFIX` / `EQUIPOS_TOTAL` | Prefijo y cantidad de estaciones | `"LAB-"` / `25` |
 | `USUARIO` | Usuario local con `sudo` en los clientes | `"estudiante"` |
