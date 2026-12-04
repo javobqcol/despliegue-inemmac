@@ -138,7 +138,7 @@ if grep -q "^+ Ingresar IP" <<< "$OBJETIVOS_RAW"; then
         echo "Host vacío. Cancelado."
         exit 1
     fi
-    MANUAL_USER=$(gum input --value "$SSH_USER" --prompt "Usuario SSH con sudo en ${MANUAL_HOST}: ")
+    MANUAL_USER=$(gum input --placeholder "${SSH_USER} (Enter = ${SSH_USER})" --prompt "Usuario SSH con sudo en ${MANUAL_HOST} [${SSH_USER}]: ")
     [ -n "$MANUAL_USER" ] && SSH_USER="$MANUAL_USER"
     export SSH_USER
     OBJETIVOS+=("$MANUAL_HOST")
@@ -198,9 +198,10 @@ AD_JOIN_PASS=""
 if grep -q "^0\." <<< "$ACCIONES"; then
     echo ""
     echo "▶ Credenciales de Active Directory para unir los equipos a ${REALM}:"
-    AD_JOIN_USER=$(gum input --value "Administrator" --prompt "Usuario AD con permiso para unir equipos: ")
+    AD_JOIN_USER=$(gum input --placeholder "Administrator (pulsa Enter para usar Administrator)" --prompt "Usuario AD [Administrator]: ")
     AD_JOIN_USER="${AD_JOIN_USER:-Administrator}"
-    AD_JOIN_OU=$(gum input --value "Computadores_laboratorio" --prompt "OU destino de equipos en AD: ")
+    AD_JOIN_OU=$(gum input --placeholder "Computadores_laboratorio (pulsa Enter para dejar por defecto)" --prompt "OU destino [Computadores_laboratorio]: ")
+    AD_JOIN_OU="${AD_JOIN_OU:-Computadores_laboratorio}"
     printf "Contraseña de '%s@%s': " "$AD_JOIN_USER" "$REALM"
     IFS= read -rs AD_JOIN_PASS
     echo ""
@@ -288,7 +289,7 @@ EXITOSOS=()
 FALLIDOS=()
 
 for EQ in "${OBJETIVOS[@]}"; do
-    if [ "$MANUAL_MODE" = "1" ] || getent hosts "$EQ" >/dev/null 2>&1; then
+    if getent hosts "$EQ" >/dev/null 2>&1 || [[ "$EQ" == *.* ]]; then
         TARGET_HOST="$EQ"
     else
         TARGET_HOST="$(echo "$EQ" | tr '[:upper:]' '[:lower:]').local"
