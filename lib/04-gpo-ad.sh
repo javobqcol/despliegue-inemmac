@@ -30,11 +30,89 @@ set -euo pipefail
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:8765}"
 AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
-REALM="${REALM:-AULA.COLEGIO.LOCAL}"
+REALM="${REALM:-AD.COLEGIO.LAN}"
 
 [ -r /etc/aula-vigia/vigia.conf ] && source /etc/aula-vigia/vigia.conf 2>/dev/null || true
 [ -n "${VIGIA_URL:-}" ] && SERVER_URL="$VIGIA_URL"
 [ -r /etc/aula-gpo-ad/gpo.conf ] && source /etc/aula-gpo-ad/gpo.conf 2>/dev/null || true
+
+# Modo PAM rápido (invocado desde /etc/pam.d/sddm al abrir sesión, ANTES de iniciar Plasma)
+if [ "${1:-}" = "--pam" ]; then
+    [ "${PAM_TYPE:-open_session}" = "open_session" ] || exit 0
+    PAM_U="${PAM_USER:-}"
+    [ -z "$PAM_U" ] || [ "$PAM_U" = "root" ] || [ "$PAM_U" = "sddm" ] && exit 0
+    PAM_UID=$(id -u "$PAM_U" 2>/dev/null || echo 0)
+    [ "$PAM_UID" -ge 1000 ] 2>/dev/null || exit 0
+    PAM_GID=$(id -g "$PAM_U" 2>/dev/null || echo "$PAM_UID")
+
+    PAM_CURL=(-fsS --max-time 2)
+    [ -r /etc/aula-vigia/ca.pem ] && PAM_CURL+=(--cacert /etc/aula-vigia/ca.pem)
+    if [ -r /etc/aula-vigia/token ]; then
+        TOKEN_VAL=$(tr -d '[:space:]' < /etc/aula-vigia/token 2>/dev/null || true)
+        [ -n "$TOKEN_VAL" ] && PAM_CURL+=(-H "X-Aula-Token: $TOKEN_VAL")
+    fi
+    PAM_JSON=$(curl "${PAM_CURL[@]}" "${SERVER_URL}/api/gpo?host=${EQ_NAME}&user=${PAM_U}" 2>/dev/null || true)
+    if [ -n "$PAM_JSON" ]; then
+        PAM_JSON="$PAM_JSON" python3 - "$PAM_U" "$PAM_GID" << 'PYPAMKIOSK' 2>/dev/null || true
+import json, os, sys
+from pathlib import Path
+user, gid = sys.argv[1], int(sys.argv[2])
+rules = (json.loads(os.environ.get("PAM_JSON") or "{}") or {}).get("rules") or {}
+action_map = {
+    "kiosk_unlocked_desktop": "plasma/plasmashell/unlockedDesktop=false",
+    "kiosk_configure_locked": "plasma/allow_configure_when_locked=false",
+    "kiosk_config_desktop": "action/configdesktop=false",
+    "kiosk_menuedit": "action/menuedit=false",
+    "kiosk_movable_toolbars": "movable_toolbars=false",
+    "kiosk_editable_toolbars": "editable_toolbars=false",
+    "kiosk_config_toolbars": "action/options_configure_toolbars=false",
+    "kiosk_config_keybinding": "action/options_configure_keybinding=false",
+    "kiosk_show_menubar": "action/options_show_menubar=false",
+    "kiosk_run_command": "action/run_command=false",
+    "kiosk_shell_access": "action/shell_access=false",
+    "kiosk_lock_screen": "lock_screen=false",
+    "kiosk_user_switching": "user_switching=false",
+    "kiosk_start_new_session": "start_new_session=false",
+}
+kcm_map = {
+    "kcm_networkmanagement": "kcm_networkmanagement.desktop=false",
+    "kcm_kscreen": "kcm_kscreen.desktop=false",
+    "kcm_powerdevil": "kcm_powerdevilprofilesconfig.desktop=false",
+    "kcm_users": "kcm_users.desktop=false",
+    "kcm_keys": "kcm_keys.desktop=false",
+    "kcm_autostart": "kcm_autostart.desktop=false",
+}
+base = Path("/run/aula-gpo-ad/xdg")
+base.mkdir(parents=True, exist_ok=True)
+os.chmod(base, 0o755)
+udir = base / user
+udir.mkdir(parents=True, exist_ok=True)
+os.chown(udir, 0, gid)
+os.chmod(udir, 0o750)
+actions = [v for k, v in action_map.items() if rules.get(k) is True]
+kcms = [v for k, v in kcm_map.items() if rules.get(k) is True]
+target = udir / "kdeglobals"
+if actions or kcms:
+    lines = []
+    if actions:
+        lines.append("[KDE Action Restrictions][$i]")
+        lines.extend(actions)
+        lines.append("")
+    if kcms:
+        lines.append("[KDE Control Module Restrictions][$i]")
+        lines.extend(kcms)
+        lines.append("")
+    target.write_text("\n".join(lines), encoding="utf-8")
+    os.chown(target, 0, gid)
+    os.chmod(target, 0o640)
+elif target.exists():
+    target.unlink()
+PYPAMKIOSK
+    fi
+    # Disparar sincronización completa en segundo plano (sin bloquear el inicio de sesión)
+    systemctl start --no-block aula-gpo-ad.service >/dev/null 2>&1 || true
+    exit 0
+fi
 
 CUR_USER=""
 CUR_UID=""
@@ -629,6 +707,65 @@ def sync_shared_resources(uid: int, gid: int, username: str, uhome: str, shared_
             print(f"[GPO-AD] Recurso activo: {name} ({proto.upper()}, {mode}) -> {link_path}")
 
 
+# --- 4b. Reglas KDE Plasma 6 Kiosk y KCM (desde Cockpit GPO) ---
+def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) -> None:
+    action_map = {
+        "kiosk_unlocked_desktop": "plasma/plasmashell/unlockedDesktop=false",
+        "kiosk_configure_locked": "plasma/allow_configure_when_locked=false",
+        "kiosk_config_desktop": "action/configdesktop=false",
+        "kiosk_menuedit": "action/menuedit=false",
+        "kiosk_movable_toolbars": "movable_toolbars=false",
+        "kiosk_editable_toolbars": "editable_toolbars=false",
+        "kiosk_config_toolbars": "action/options_configure_toolbars=false",
+        "kiosk_config_keybinding": "action/options_configure_keybinding=false",
+        "kiosk_show_menubar": "action/options_show_menubar=false",
+        "kiosk_run_command": "action/run_command=false",
+        "kiosk_shell_access": "action/shell_access=false",
+        "kiosk_lock_screen": "lock_screen=false",
+        "kiosk_user_switching": "user_switching=false",
+        "kiosk_start_new_session": "start_new_session=false",
+    }
+    kcm_map = {
+        "kcm_networkmanagement": "kcm_networkmanagement.desktop=false",
+        "kcm_kscreen": "kcm_kscreen.desktop=false",
+        "kcm_powerdevil": "kcm_powerdevilprofilesconfig.desktop=false",
+        "kcm_users": "kcm_users.desktop=false",
+        "kcm_keys": "kcm_keys.desktop=false",
+        "kcm_autostart": "kcm_autostart.desktop=false",
+    }
+    base = Path("/run/aula-gpo-ad/xdg")
+    base.mkdir(parents=True, exist_ok=True)
+    os.chmod(base, 0o755)
+    udir = base / username
+    udir.mkdir(parents=True, exist_ok=True)
+    os.chown(udir, 0, gid)
+    os.chmod(udir, 0o750)
+    actions = [v for k, v in action_map.items() if rules_dict.get(k) is True]
+    kcms = [v for k, v in kcm_map.items() if rules_dict.get(k) is True]
+    target = udir / "kdeglobals"
+    if actions or kcms:
+        lines = []
+        if actions:
+            lines.append("[KDE Action Restrictions][$i]")
+            lines.extend(actions)
+            lines.append("")
+        if kcms:
+            lines.append("[KDE Control Module Restrictions][$i]")
+            lines.extend(kcms)
+            lines.append("")
+        new_txt = "\n".join(lines)
+        old_txt = target.read_text(encoding="utf-8", errors="ignore") if target.is_file() else ""
+        if old_txt != new_txt:
+            target.write_text(new_txt, encoding="utf-8")
+            os.chown(target, 0, gid)
+            os.chmod(target, 0o640)
+            print(f"[GPO-AD] Reglas KDE Kiosk aplicadas a {username}: {len(actions)} acciones, {len(kcms)} KCMs")
+    else:
+        if target.exists():
+            target.unlink()
+            print(f"[GPO-AD] Reglas KDE Kiosk limpiadas para {username} (perfil sin restricciones)")
+
+
 # --- 5. Aplicación por usuario activo ---
 if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
     try:
@@ -640,6 +777,7 @@ if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
         ugid = cur_uid
 
     print(f"[GPO-AD] Usuario detectado: {cur_user} (UID={cur_uid}) -> home={uhome} (existe={os.path.isdir(uhome)})")
+    sync_kde_kiosk_rules(cur_uid, ugid, cur_user, rules)
     if os.path.isdir(uhome):
         if flag("disable_baloo"):
             cfg_dir = os.path.join(uhome, ".config")
@@ -725,6 +863,27 @@ curl "${CURL_OPTS[@]}" -X POST \
 echo "[$EQ_NAME] ✔ GPO AD ($POL_NAME) sincronizada e inventario reportado."
 EOF_GPO_SYNC
 chmod 0755 /usr/local/bin/aula-gpo-ad-sync.sh
+
+# Asegurar que Plasma y el shell lean /run/aula-gpo-ad/xdg/$USER en XDG_CONFIG_DIRS
+install -dm755 /etc/profile.d /etc/xdg/plasma-workspace/env /run/aula-gpo-ad/xdg
+cat << 'EOF_AULA_XDG' > /etc/profile.d/aula-gpo-xdg.sh
+case ":${XDG_CONFIG_DIRS:-/etc/xdg}:" in
+    *":/run/aula-gpo-ad/xdg/$USER:"*) ;;
+    *) export XDG_CONFIG_DIRS="/run/aula-gpo-ad/xdg/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}" ;;
+esac
+EOF_AULA_XDG
+chmod 0644 /etc/profile.d/aula-gpo-xdg.sh
+cp -f /etc/profile.d/aula-gpo-xdg.sh /etc/xdg/plasma-workspace/env/aula-gpo-xdg.sh
+chmod 0644 /etc/xdg/plasma-workspace/env/aula-gpo-xdg.sh
+
+# Gancho PAM rápido en SDDM para aplicar Kiosk antes de arrancar Plasma
+cat << 'EOF_PAM_AD' > /etc/pam.d/aula-gpo-ad
+session    optional   pam_exec.so seteuid /usr/local/bin/aula-gpo-ad-sync.sh --pam
+EOF_PAM_AD
+chmod 0644 /etc/pam.d/aula-gpo-ad
+if [ -f /etc/pam.d/sddm ] && ! grep -qE '^[[:space:]]*session[[:space:]]+include[[:space:]]+aula-gpo-ad' /etc/pam.d/sddm; then
+    echo "session include aula-gpo-ad" >> /etc/pam.d/sddm
+fi
 
 cat << 'EOF_GPO_SVC' > /etc/systemd/system/aula-gpo-ad.service
 [Unit]

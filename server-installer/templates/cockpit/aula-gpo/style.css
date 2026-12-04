@@ -79,3 +79,7 @@ th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--bord
 .status-off { color: var(--muted); }
 #toast { position: fixed; bottom: 20px; right: 20px; background: var(--ok); color: #fff; padding: 10px 16px; border-radius: 6px; font-weight: 600; display: none; box-shadow: 0 4px 12px rgba(0,0,0,0.25); z-index: 999; }
 #toast.is-visible { display: block; }
+.gpo-tip { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #0f172a; border: 1px dashed #334155; color: #94a3b8; font-size: 12px; line-height: 1.45; }
+.admin-notice { padding: 12px; border-radius: 8px; background: #451a03; border: 1px solid #d97706; color: #fde68a; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.admin-notice p { margin: 0; }
+.admin-notice small { color: #fcd34d; opacity: 0.85; word-break: break-word; }

@@ -81,13 +81,13 @@ if [ -f /etc/pam.d/sddm ]; then
 fi
 
 cat << 'EOF_XDG' > /etc/profile.d/kde-gpo.sh
-export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:/run/aula-gpo-ad/xdg/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
 EOF_XDG
 chmod 0644 /etc/profile.d/kde-gpo.sh
 
 install -dm755 /etc/xdg/plasma-workspace/env
 cat << 'EOF_PLASMA_XDG' > /etc/xdg/plasma-workspace/env/kde-gpo.sh
-export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export XDG_CONFIG_DIRS="/run/kde-gpo/$USER:/run/aula-gpo-ad/xdg/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}"
 EOF_PLASMA_XDG
 chmod 0644 /etc/xdg/plasma-workspace/env/kde-gpo.sh
 

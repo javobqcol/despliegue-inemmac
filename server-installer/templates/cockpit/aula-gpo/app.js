@@ -84,15 +84,6 @@ const TREE_BY_SCOPE = {
         { key: "block_add_person", code: "BrowserAddPersonEnabled=false", title: "Impedir añadir perfiles personales de Chrome", desc: "Evita iniciar sesión con cuentas externas de Google" },
         { key: "safe_search", code: "ForceGoogleSafeSearch=true", title: "Forzar Google SafeSearch", desc: "Activa el filtro estricto de contenido en búsquedas" }
       ]
-    },
-    {
-      id: "cat_net_hw",
-      title: "Red y Hardware (Modo Evaluación)",
-      open: false,
-      items: [
-        { key: "block_internet", code: "nftables:drop-wan", title: "Cortar salida a Internet (solo red local)", desc: "Permite acceso al servidor del colegio y bloquea tráfico externo" },
-        { key: "block_usb", code: "polkit:udisks2.filesystem-mount", title: "Bloquear montaje de memorias USB", desc: "Impide abrir pendrives o discos externos durante la clase" }
-      ]
     }
   ],
   machine: [
@@ -734,6 +725,13 @@ function renderRuleInputs(scope, rules) {
   });
 
   container.appendChild(buildSharedResourcesSection(rules.shared_resources));
+
+  if (scope === "user") {
+    const tip = document.createElement("div");
+    tip.className = "gpo-tip";
+    tip.textContent = "Consejo: las acciones temporales de clase (Modo Evaluación sin internet/USB, bloqueo ¡Atención!, silenciar o apagar equipos) se controlan en tiempo real desde el panel Aula Vigía v2.";
+    container.appendChild(tip);
+  }
 }
 
 function renderGpoList() {
@@ -905,6 +903,27 @@ function addLink() {
     .then(() => { showToast("Vínculo aplicado en SYSVOL"); loadState(); });
 }
 
+function renderAdminRequiredNotice(errText) {
+  const box = document.getElementById("gpo_list");
+  if (!box) return;
+  box.innerHTML = "";
+  const div = document.createElement("div");
+  div.className = "admin-notice";
+  const msg = document.createElement("p");
+  msg.textContent = "Activa 'Acceso administrativo' en la barra superior de Cockpit para leer y gestionar las políticas de Active Directory.";
+  const detail = document.createElement("small");
+  detail.textContent = errText ? String(errText) : "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "sec sm";
+  btn.textContent = "Reintentar ahora";
+  btn.addEventListener("click", () => loadState(true));
+  div.appendChild(msg);
+  if (errText) div.appendChild(detail);
+  div.appendChild(btn);
+  box.appendChild(div);
+}
+
 function loadState(resetEditor) {
   cockpit.spawn(["python3", BACKEND, "state"], { superuser: "require" })
     .then(out => {
@@ -928,7 +947,7 @@ function loadState(resetEditor) {
         }
       }
     })
-    .catch(err => alert("Activa 'Acceso administrativo' arriba en Cockpit: " + err));
+    .catch(err => renderAdminRequiredNotice(err && err.message ? err.message : err));
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -939,5 +958,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("link_type").addEventListener("change", populateLinkTargets);
   document.getElementById("btn_add_link").addEventListener("click", addLink);
   document.getElementById("btn_refresh_inv").addEventListener("click", () => { loadState(); showToast("Inventario actualizado"); });
+  if (typeof cockpit !== "undefined" && cockpit.permission) {
+    const adminPerm = cockpit.permission({ admin: true });
+    adminPerm.addEventListener("changed", () => {
+      if (adminPerm.allowed) loadState(true);
+    });
+  }
   loadState(true);
 });

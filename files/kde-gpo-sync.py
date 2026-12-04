@@ -31,7 +31,7 @@ def _load_conf() -> dict[str, str]:
 
 _CFG = _load_conf()
 _FQDN = socket.getfqdn()
-_AUTO_DOMAIN = _FQDN.split(".", 1)[1].lower() if "." in _FQDN else "aula.colegio.local"
+_AUTO_DOMAIN = _FQDN.split(".", 1)[1].lower() if "." in _FQDN else "ad.colegio.lan"
 DOMAIN = (_CFG.get("DOMAIN") or _AUTO_DOMAIN).strip().lower()
 REALM = (_CFG.get("REALM") or DOMAIN.upper()).strip().upper()
 LDAP_SERVER = (_CFG.get("LDAP_SERVER") or f"dc01.{DOMAIN}").strip()

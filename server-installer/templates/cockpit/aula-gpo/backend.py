@@ -283,7 +283,7 @@ def read_inventory():
 
 DEFAULT_GPOS = {
     "01-optimizacion-hardware": {
-        "name": "01 - Optimización Hardware Aula (Máquinas)",
+        "name": "01 - Optimización y Energía del Aula (Máquinas)",
         "scope": "machine",
         "rules": {
             "disable_tty": True,
@@ -298,7 +298,7 @@ DEFAULT_GPOS = {
         }
     },
     "02-escritorio-seguro-estudiantes": {
-        "name": "02 - Escritorio Seguro Estudiantes (Base)",
+        "name": "02 - Escritorio Seguro Estudiantes",
         "scope": "user",
         "rules": {
             "kiosk_unlocked_desktop": True,
@@ -324,29 +324,35 @@ DEFAULT_GPOS = {
             "safe_search": True
         }
     },
-    "03-modo-evaluacion": {
-        "name": "03 - Modo Evaluación (Sin Internet ni USB)",
-        "scope": "user",
-        "rules": {
-            "block_internet": True,
-            "block_usb": True,
-            "block_devtools": True
-        }
-    },
-    "04-perfil-docentes": {
-        "name": "04 - Perfil Docentes (Sin Restricciones)",
+    "03-perfil-docentes": {
+        "name": "03 - Perfil Docentes (Sin Restricciones)",
         "scope": "user",
         "rules": {
             "kiosk_unlocked_desktop": False,
+            "kiosk_configure_locked": False,
             "kiosk_config_desktop": False,
+            "kiosk_menuedit": False,
+            "kiosk_movable_toolbars": False,
+            "kiosk_editable_toolbars": False,
+            "kiosk_config_toolbars": False,
+            "kiosk_config_keybinding": False,
+            "kiosk_show_menubar": False,
+            "kiosk_run_command": False,
+            "kiosk_shell_access": False,
             "kiosk_lock_screen": False,
+            "kiosk_user_switching": False,
+            "kiosk_start_new_session": False,
             "disable_chvt": False,
             "kcm_networkmanagement": False,
             "kcm_kscreen": False,
+            "kcm_powerdevil": False,
+            "kcm_users": False,
+            "kcm_keys": False,
+            "kcm_autostart": False,
             "block_incognito": False,
             "block_devtools": False,
-            "block_internet": False,
-            "block_usb": False
+            "block_add_person": False,
+            "safe_search": False
         }
     }
 }
@@ -384,7 +390,7 @@ def seed_defaults(force=False):
     if "docentes" in ous:
         new_links.append({
             "id": f"lnk-{ts+10}", "target_type": "ou", "target_id": "docentes",
-            "target_label": f"OU: {ous['docentes']}", "gpo_id": "04-perfil-docentes", "enabled": True
+            "target_label": f"OU: {ous['docentes']}", "gpo_id": "03-perfil-docentes", "enabled": True
         })
 
     write_links(new_links)
