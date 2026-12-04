@@ -31,7 +31,11 @@ run_mod_02_dhcp_ddns() {
         fi
 
         local dhcp_grp="root"
-        getent group dhcpd >/dev/null 2>&1 && dhcp_grp="dhcpd"
+        if getent group dhcpd >/dev/null 2>&1; then
+            dhcp_grp="dhcpd"
+        elif getent group _dhcp >/dev/null 2>&1; then
+            dhcp_grp="_dhcp"
+        fi
         chown "root:${dhcp_grp}" /etc/dhcpduser.keytab
         chmod 0640 /etc/dhcpduser.keytab
         ui_ok "Permisos seguros aplicados a /etc/dhcpduser.keytab (root:${dhcp_grp} 0640)"

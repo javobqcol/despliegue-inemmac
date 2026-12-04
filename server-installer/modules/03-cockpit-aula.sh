@@ -55,14 +55,14 @@ EOF_CONF
 
     ui_step "Instalando plugins de Cockpit (Aula Vigía v2 + Políticas AD GPO)"
     rm -rf /usr/local/share/cockpit/aula-vigia /usr/local/share/cockpit/aula-gpo
-    cp -f "${TEMPLATES_DIR}/cockpit/aula-vigia/"* /usr/share/cockpit/aula-vigia/
-    cp -f "${TEMPLATES_DIR}/cockpit/aula-gpo/"* /usr/share/cockpit/aula-gpo/
 
-    chown -R root:root /usr/share/cockpit/aula-vigia /usr/share/cockpit/aula-gpo
-    chmod 0644 /usr/share/cockpit/aula-vigia/{index.html,style.css,app.js,manifest.json}
-    chmod 0755 /usr/share/cockpit/aula-vigia/poweroff-auth.py
-    chmod 0644 /usr/share/cockpit/aula-gpo/{index.html,style.css,app.js,manifest.json}
-    chmod 0755 /usr/share/cockpit/aula-gpo/backend.py
+    local f
+    for f in index.html style.css app.js manifest.json; do
+        install -m 0644 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-vigia/${f}" "/usr/share/cockpit/aula-vigia/${f}"
+        install -m 0644 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-gpo/${f}" "/usr/share/cockpit/aula-gpo/${f}"
+    done
+    install -m 0755 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-vigia/poweroff-auth.py" /usr/share/cockpit/aula-vigia/poweroff-auth.py
+    install -m 0755 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-gpo/backend.py" /usr/share/cockpit/aula-gpo/backend.py
     ui_ok "Plugins de Cockpit instalados en /usr/share/cockpit/"
 
     ui_run "Activando cockpit.socket y aula-vigia.service" \
