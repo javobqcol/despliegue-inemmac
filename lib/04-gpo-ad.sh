@@ -311,6 +311,11 @@ if flag("disable_tty") or flag("disable_chvt"):
     with open("/etc/systemd/logind.conf.d/99-aula-gpo.conf", "w", encoding="utf-8") as f:
         f.write("[Login]\nNAutoVTs=0\n")
 
+if flag("disable_baloo"):
+    os.makedirs("/etc/xdg", exist_ok=True)
+    with open("/etc/xdg/baloofilerc", "w", encoding="utf-8") as f:
+        f.write("[Basic Settings]\nIndexing-Enabled=false\n")
+
 if flag("disable_discover"):
     for p in ("/etc/xdg/autostart/org.kde.discover.notifier.desktop", "/usr/share/applications/org.kde.discover.desktop"):
         if os.path.exists(p):
@@ -793,10 +798,12 @@ if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
         if flag("disable_baloo"):
             cfg_dir = os.path.join(uhome, ".config")
             os.makedirs(cfg_dir, exist_ok=True)
-            baloo_path = os.path.join(cfg_dir, "baloofilerc")
-            with open(baloo_path, "w", encoding="utf-8") as f:
-                f.write("[Basic Settings]\nIndexing-Enabled=false\n")
-            subprocess.run(["chown", "-R", f"{cur_uid}:{ugid}", cfg_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            baloo_path = Path(cfg_dir) / "baloofilerc"
+            want_baloo = "[Basic Settings]\nIndexing-Enabled=false\n"
+            if not baloo_path.is_file() or baloo_path.read_text(encoding="utf-8", errors="ignore") != want_baloo:
+                baloo_path.write_text(want_baloo, encoding="utf-8")
+                os.chown(baloo_path, cur_uid, ugid)
+            subprocess.run(["pkill", "-u", str(cur_uid), "-x", "baloo_file"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
         if powerdevil_content is not None:
             cfg_dir = os.path.join(uhome, ".config")
