@@ -14,9 +14,24 @@ run_mod_03_cockpit_aula() {
         /opt/aula-libre/server \
         /opt/aula-libre/policies \
         /opt/aula-libre/data/screens \
+        /etc/aula-vigia \
         /var/lib/aula-libre/inventory \
         /usr/share/cockpit/aula-vigia \
         /usr/share/cockpit/aula-gpo
+    chmod 0750 /etc/aula-vigia
+
+    # Generar token API compartido si el usuario optó por activar autenticación estricta (o conservar existente)
+    if [ "${ENABLE_API_TOKEN:-0}" = "1" ] && [ ! -f /etc/aula-vigia/token ]; then
+        ui_step "Generando token de seguridad API (/etc/aula-vigia/token)"
+        python3 -c 'import secrets; print(secrets.token_hex(24))' > /etc/aula-vigia/token
+        chown root:root /etc/aula-vigia/token
+        chmod 0600 /etc/aula-vigia/token
+        ui_ok "Token API creado en /etc/aula-vigia/token (0600 root:root)"
+    elif [ -f /etc/aula-vigia/token ]; then
+        chown root:root /etc/aula-vigia/token
+        chmod 0600 /etc/aula-vigia/token
+        ui_ok "Token API existente conservado (/etc/aula-vigia/token)"
+    fi
 
     ui_step "Generando /opt/aula-libre/aula.conf"
     cat << EOF_CONF > /opt/aula-libre/aula.conf

@@ -4,11 +4,13 @@ const modeSelect = document.getElementById("mode-select");
 const colsSelect = document.getElementById("cols-select");
 const speakersBtn = document.getElementById("speakers-global-btn");
 const allowBtn = document.getElementById("allowlist-btn");
+const wolAllBtn = document.getElementById("wol-all-btn");
 const poweroffAllBtn = document.getElementById("poweroff-all-btn");
 
 const SVG_SPEAKER_ON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>`;
 const SVG_SPEAKER_OFF = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>`;
 const SVG_POWER = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>`;
+const SVG_WOL = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>`;
 const POWEROFF_HELPER = "/usr/share/cockpit/aula-vigia/poweroff-auth.py";
 
 let toastTimer = null;
@@ -22,8 +24,29 @@ function showToast(msg, isError = false) {
   toastTimer = setTimeout(() => { el.classList.remove("is-visible"); }, 3800);
 }
 
+if (wolAllBtn) {
+  wolAllBtn.innerHTML = `${SVG_WOL}<span>Encender todos</span>`;
+  wolAllBtn.addEventListener("click", () => sendWol("ALL"));
+}
 if (poweroffAllBtn) {
   poweroffAllBtn.innerHTML = `${SVG_POWER}<span>Apagar todos</span>`;
+}
+
+async function sendWol(target) {
+  try {
+    const payload = target === "ALL" ? { all: true } : { host: target };
+    const res = JSON.parse(await api.post("/api/wol", JSON.stringify(payload), {
+      "Content-Type": "application/json"
+    }));
+    const n = (res.sent || []).length;
+    if (target === "ALL") {
+      showToast(n > 0 ? `Wake-on-LAN enviado a ${n} equipo(s).` : "No hay direcciones MAC registradas aún (enciende cada PC al menos una vez).", n === 0);
+    } else {
+      showToast(n > 0 ? `Señal Wake-on-LAN enviada a ${target}.` : `No se conoce la MAC de ${target}.`, n === 0);
+    }
+  } catch {
+    showToast(`No se pudo enviar Wake-on-LAN a ${target}.`, true);
+  }
 }
 
 let globalMuted = false;
@@ -72,6 +95,11 @@ grid.addEventListener("click", (e) => {
   if (spkBtn) {
     const curMuted = spkBtn.dataset.muted === "1";
     setHostSpeakers(spkBtn.dataset.host, !curMuted);
+    return;
+  }
+  const wolBtn = e.target.closest(".wol-btn");
+  if (wolBtn && !wolBtn.disabled) {
+    sendWol(wolBtn.dataset.host);
     return;
   }
   const pwrBtn = e.target.closest(".pwr-btn");
@@ -135,7 +163,10 @@ async function refresh() {
             <button class="dot-btn red ${m === "attention" ? "active" : ""}" data-host="${h.host}" data-mode="attention" title="Atención al Tablero"></button>
           </div>
           <button type="button" class="spk-btn ${hMuted ? "muted" : ""}" data-host="${h.host}" data-muted="${hMuted ? "1" : "0"}" title="${hMuted ? "Activar parlantes" : "Silenciar parlantes"}">${hMuted ? SVG_SPEAKER_OFF : SVG_SPEAKER_ON}</button>
-          <button type="button" class="pwr-btn" data-host="${h.host}" ${h.online ? "" : "disabled"} title="${h.online ? `Apagar ${h.host}` : `${h.host} está apagado`}">${SVG_POWER}</button>
+          ${h.online
+            ? `<button type="button" class="pwr-btn" data-host="${h.host}" title="Apagar ${h.host}">${SVG_POWER}</button>`
+            : `<button type="button" class="wol-btn" data-host="${h.host}" ${h.mac ? "" : "disabled"} title="${h.mac ? `Encender ${h.host} por Wake-on-LAN (${h.mac})` : `MAC de ${h.host} no registrada aún`}">${SVG_WOL}</button>`
+          }
           <span>${h.online ? (h.user || "En línea") : "Apagado"}</span>
         </div>
         <div class="screen">

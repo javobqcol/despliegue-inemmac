@@ -28,6 +28,8 @@ KEYMAP_X11="${KEYMAP_X11:-latam}"
 LOCALE="${LOCALE:-es_CO.UTF-8}"
 SDDM_THEME_ID="${SDDM_THEME_ID:-aula-libre}"
 AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
+DC_SSH_USER="${DC_SSH_USER:-admin}"
+PACMAN_CACHE_URL="${PACMAN_CACHE_URL:-}"
 
 if [ -r "${SCRIPT_DIR}/aula.conf" ]; then
     # shellcheck source=/dev/null
@@ -45,8 +47,8 @@ SSH_USER="${SSH_USER:-$USUARIO}"
 
 export SCHOOL_NAME LAB_SUBTITLE DOMAIN REALM DC_HOSTNAME DC_FQDN \
        SERVER_IP API_PORT SERVER_URL HOST_PREFIX EQUIPOS_TOTAL \
-       USUARIO SSH_USER TIMEZONE KEYMAP_CONSOLE KEYMAP_X11 LOCALE \
-       SDDM_THEME_ID AGENTE_VER
+       USUARIO SSH_USER DC_SSH_USER TIMEZONE KEYMAP_CONSOLE KEYMAP_X11 LOCALE \
+       SDDM_THEME_ID AGENTE_VER PACMAN_CACHE_URL
 
 for mod in \
     "00-config-ui.sh" \
@@ -80,6 +82,8 @@ ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓]
     "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
     "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
     "7. Sincronizar GPO AD e inventario (Cockpit)" \
+    "8. Instalar clave SSH (ed25519) para conexión rápida" \
+    "9. Sincronizar token de seguridad API (X-Aula-Token)" \
     "4. Actualizar paquetes del sistema (pacman -Syu)" \
     "5. Reiniciar equipos seleccionados" \
     "6. Apagar equipos seleccionados" || true)
@@ -123,6 +127,29 @@ if ! gum confirm "¿Confirmas ejecutar estas tareas en los equipos seleccionados
     exit 0
 fi
 
+# Si eligió sincronizar token API (9.) y no existe ./aula.token localmente, obtenerlo/generarlo desde el servidor
+if grep -q "^9\." <<< "$ACCIONES" && [ ! -s "${SCRIPT_DIR}/aula.token" ]; then
+    echo ""
+    echo "▶ No se encontró '${SCRIPT_DIR}/aula.token' localmente."
+    if gum confirm "¿Deseas obtener (o generar si no existe) /etc/aula-vigia/token desde ${DC_SSH_USER}@${SERVER_IP}?"; then
+        TOK_VAL=$(ssh -t -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+            "${DC_SSH_USER}@${SERVER_IP}" \
+            "sudo bash -c 'mkdir -p /etc/aula-vigia && chmod 0750 /etc/aula-vigia; [ -s /etc/aula-vigia/token ] || (python3 -c \"import secrets; print(secrets.token_hex(24))\" > /etc/aula-vigia/token && chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token); cat /etc/aula-vigia/token'" \
+            | tr -d '\r' | tail -n1 | tr -d '[:space:]')
+        if [ -n "$TOK_VAL" ]; then
+            printf '%s\n' "$TOK_VAL" > "${SCRIPT_DIR}/aula.token"
+            chmod 0600 "${SCRIPT_DIR}/aula.token"
+            echo "✔ Token guardado en '${SCRIPT_DIR}/aula.token' (permisos 0600, ignorado en Git)."
+        else
+            echo "✘ No se pudo obtener el token desde el servidor. Cancelando." >&2
+            exit 1
+        fi
+    else
+        echo "Coloca el token en '${SCRIPT_DIR}/aula.token' (chmod 0600) y vuelve a ejecutar."
+        exit 1
+    fi
+fi
+
 printf "Contraseña de '%s' (una sola vez): " "$SSH_USER"
 IFS= read -rs CLAVE_COMUN
 echo ""
@@ -155,17 +182,36 @@ trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN' EXIT INT TERM
     printf 'export LOCALE=%q\n' "$LOCALE"
     printf 'export SDDM_THEME_ID=%q\n' "$SDDM_THEME_ID"
     printf 'export AGENTE_VER=%q\n' "$AGENTE_VER"
+    printf 'export PACMAN_CACHE_URL=%q\n' "$PACMAN_CACHE_URL"
 } > "$SCRIPT_FINAL"
 
+HAS_REMOTE_PAYLOAD=0
+INSTALL_SSH_KEY=0
 while IFS= read -r linea; do
     case "$linea" in
-        1.*) payload_base >> "$SCRIPT_FINAL" ;;
-        2.*) payload_gpo >> "$SCRIPT_FINAL" ;;
-        3.*) payload_vigia >> "$SCRIPT_FINAL" ;;
-        7.*) payload_gpo_ad >> "$SCRIPT_FINAL" ;;
-        4.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL" ;;
-        5.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL" ;;
-        6.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL" ;;
+        1.*) payload_base >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        2.*) payload_gpo >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        3.*) payload_vigia >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        7.*) payload_gpo_ad >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        8.*) INSTALL_SSH_KEY=1 ;;
+        9.*)
+            cat << 'EOF_TOK_INST' >> "$SCRIPT_FINAL"
+if [ -f /tmp/aula.token ]; then
+    mkdir -p /etc/aula-vigia
+    chmod 0750 /etc/aula-vigia
+    install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
+    rm -f /tmp/aula.token
+    echo "[$(hostname -s)] ✔ Token de seguridad API (/etc/aula-vigia/token) instalado (0600 root:root)."
+else
+    echo "[$(hostname -s)] ✘ No se recibió /tmp/aula.token." >&2
+    exit 1
+fi
+EOF_TOK_INST
+            HAS_REMOTE_PAYLOAD=1
+            ;;
+        4.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        5.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        6.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
     esac
 done <<< "$ACCIONES"
 
@@ -180,7 +226,14 @@ for EQ in "${OBJETIVOS[@]}"; do
     fi
 
     echo ""
-    if run_on_host "$TARGET_HOST" "$SCRIPT_FINAL" "$CLAVE_COMUN" "$ACCIONES" "$FILES_DIR"; then
+    HOST_OK=1
+    if [ "$INSTALL_SSH_KEY" = "1" ]; then
+        install_ssh_key_on_host "$TARGET_HOST" "$CLAVE_COMUN" || HOST_OK=0
+    fi
+    if [ "$HOST_OK" = "1" ] && [ "$HAS_REMOTE_PAYLOAD" = "1" ]; then
+        run_on_host "$TARGET_HOST" "$SCRIPT_FINAL" "$CLAVE_COMUN" "$ACCIONES" "$FILES_DIR" || HOST_OK=0
+    fi
+    if [ "$HOST_OK" = "1" ]; then
         EXITOSOS+=("$EQ")
     else
         FALLIDOS+=("$EQ")

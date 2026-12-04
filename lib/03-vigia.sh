@@ -14,6 +14,10 @@ pacman -S --noconfirm --needed spectacle imagemagick curl tk >/dev/null
 mkdir -p /etc/xdg /etc/polkit-1/rules.d /etc/opt/chrome/policies/managed /etc/aula-vigia
 find /etc/opt/chrome -type d -exec chmod 755 {} +
 chmod 0750 /etc/aula-vigia
+if [ -f /tmp/aula.token ]; then
+    install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
+    rm -f /tmp/aula.token
+fi
 [ -f /etc/aula-vigia/token ] && chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token
 
 cat << EOF_VIGIA_CONF > /etc/aula-vigia/vigia.conf
@@ -203,8 +207,46 @@ def format_shell_output(data: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def upload_screenshot_as_root(uid: int, raw_user: str, img_path: str) -> int:
+    if uid < 10000:
+        return 1
+    user = raw_user if re.match(r"^[A-Za-z0-9_.-]+$", raw_user) else "desconocido"
+    expected_path = f"/tmp/vigia_{user}_{uid}.jpg"
+    p = Path(img_path)
+    if str(p) != expected_path or p.is_symlink() or not p.is_file():
+        return 1
+    st = p.stat()
+    if st.st_uid != uid or st.st_size <= 0 or st.st_size > 5 * 1024 * 1024:
+        return 1
+
+    cfg = load_vigia_config()
+    host = socket.gethostname().split(".")[0].upper()
+    url = f"{cfg['VIGIA_URL'].rstrip('/')}/api/upload?{urlencode({'host': host, 'user': user})}"
+    cmd = ["curl", "-fsS", "--max-time", "4", "-X", "POST", "--data-binary", f"@{p}", "-H", "Content-Type: image/jpeg"]
+    ca_path = cfg["VIGIA_CA"]
+    if ca_path and Path(ca_path).is_file():
+        cmd.extend(["--cacert", ca_path])
+    tok_file = cfg["VIGIA_TOKEN_FILE"]
+    if tok_file and Path(tok_file).is_file():
+        token = Path(tok_file).read_text(encoding="utf-8").strip()
+        if token:
+            cmd.extend(["-H", f"X-Aula-Token: {token}"])
+    cmd.append(url)
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=False)
+    return 0 if res.returncode == 0 else 1
+
+
 def main() -> int:
     args = sys.argv[1:]
+    if args and args[0] == "--upload":
+        if len(args) != 4:
+            return 2
+        try:
+            uid = int(args[1])
+        except ValueError:
+            return 2
+        return upload_screenshot_as_root(uid, args[2], args[3])
+
     shell_mode = False
     if args and args[0] == "--shell":
         shell_mode = True
@@ -530,18 +572,8 @@ fi
 [ -s "$TMP" ] || { rm -f "$TMP"; exit 0; }
 magick "$TMP" -resize 800x -quality 70 "$TMP" >/dev/null 2>&1 || { rm -f "$TMP"; exit 0; }
 
-CURL_OPTS=(-fsS --max-time 4)
-[ -r "$VIGIA_CA" ] && CURL_OPTS+=(--cacert "$VIGIA_CA")
-if [ -r "$VIGIA_TOKEN_FILE" ]; then
-    TOKEN_VAL=$(tr -d '[:space:]' < "$VIGIA_TOKEN_FILE" 2>/dev/null || true)
-    [ -n "$TOKEN_VAL" ] && CURL_OPTS+=(-H "X-Aula-Token: $TOKEN_VAL")
-fi
-
-HOST=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1 | tr '[:lower:]' '[:upper:]')
-curl "${CURL_OPTS[@]}" -X POST \
-    --data-binary "@$TMP" \
-    -H "Content-Type: image/jpeg" \
-    "${VIGIA_URL}/api/upload?host=${HOST}&user=${CUR_USER}" >/dev/null 2>&1 || true
+# Subir captura mediante el helper privilegiado para usar /etc/aula-vigia/token (0600 root) sin exponerlo al alumno
+sudo -n /usr/local/bin/aula-vigia-sync.py --upload "$CUR_UID" "$CUR_USER" "$TMP" >/dev/null 2>&1 || true
 
 rm -f "$TMP"
 SCRIPT

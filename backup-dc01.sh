@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 SERVER_HOST="${DC01_HOST:-${SERVER_IP:-192.168.10.10}}"
 SERVER_USER="${DC01_USER:-${DC_SSH_USER:-admin}}"
-DOMAIN="${DOMAIN:-aula.colegio.local}"
+DOMAIN="${DOMAIN:-ad.colegio.lan}"
 BASE_DN=$(printf '%s' "$DOMAIN" | awk -F'.' '{for(i=1;i<=NF;i++) printf "%sDC=%s", (i>1?",":""), $i}')
 DEST_DIR="${DEST_DIR:-${SCRIPT_DIR}/backups-dc01}"
 
@@ -58,6 +58,7 @@ PATHS=(
     /opt/aula-libre/policies
     /opt/aula-libre/server
     /opt/aula-libre/data/state.json
+    /opt/aula-libre/data/macs.json
     /var/lib/aula-libre/inventory
     /etc/aula-vigia
     /etc/systemd/system/aula-vigia.service

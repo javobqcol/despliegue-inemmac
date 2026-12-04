@@ -16,6 +16,8 @@ DC_FQDN="dc01.ad.colegio.lan"
 SERVER_IP="192.168.10.10"
 API_PORT="8765"
 SERVER_URL="http://192.168.10.10:8765"
+# Opcional: si instalaste el Módulo 6 (Caché Pacman :8088) en el servidor, ej. "http://192.168.10.10:8088"
+PACMAN_CACHE_URL=""
 
 # Equipos clientes del laboratorio (ej. LAB-01 .. LAB-25)
 HOST_PREFIX="LAB-"

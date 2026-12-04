@@ -121,9 +121,10 @@ sudo ./install-server.sh
 - **Selección modular:**
   - `[X] 1. Núcleo: Samba AD DC + Shares + ZRAM + SMART`
   - `[X] 2. Núcleo: ISC DHCP + DDNS automático a Samba AD`
-  - `[X] 3. Núcleo: Cockpit + Aula Vigía (tmpfs 32M) + Políticas AD (GPO)`
+  - `[X] 3. Núcleo: Cockpit + Aula Vigía (tmpfs 32M + Wake-on-LAN) + Políticas AD (GPO)`
   - `[ ] 4. Opcional: FreeRADIUS (Wi-Fi 802.1X contra Samba AD)`
   - `[ ] 5. Opcional: Pi-hole (Filtro DNS en puerto :5300)`
+  - `[ ] 6. Opcional: Caché local de Pacman (nginx :8088 para acelerar pacman -Syu)`
 
 **Resultado esperado:**
 - Cockpit disponible en `https://<IP-SERVIDOR>:9090` con los menús **Aula Vigía v2** y **Políticas AD (GPO)**.

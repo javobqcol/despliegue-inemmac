@@ -16,6 +16,23 @@ KEYMAP_CONSOLE="${KEYMAP_CONSOLE:-la-latin1}"
 KEYMAP_X11="${KEYMAP_X11:-latam}"
 LOCALE="${LOCALE:-es_CO.UTF-8}"
 SDDM_THEME_ID="${SDDM_THEME_ID:-aula-libre}"
+PACMAN_CACHE_URL="${PACMAN_CACHE_URL:-}"
+
+# Si hay caché local de Pacman configurada, ponerla primero en mirrorlist (conservando mirrors originales de respaldo)
+if [ -n "$PACMAN_CACHE_URL" ] && [ -f /etc/pacman.d/mirrorlist ]; then
+    CACHE_LINE="Server = ${PACMAN_CACHE_URL%/}/\$repo/os/\$arch"
+    if ! grep -qxF "$CACHE_LINE" /etc/pacman.d/mirrorlist; then
+        TMP_ML=$(mktemp)
+        {
+            echo "# Caché local Aula Libre (respaldo automático con mirrors originales debajo)"
+            echo "$CACHE_LINE"
+            cat /etc/pacman.d/mirrorlist
+        } > "$TMP_ML"
+        install -m 0644 -o root -g root "$TMP_ML" /etc/pacman.d/mirrorlist
+        rm -f "$TMP_ML"
+        echo "[$EQ_NAME] ✔ Caché local de Pacman activada: ${PACMAN_CACHE_URL}"
+    fi
+fi
 
 echo "[$EQ_NAME] Aplicando configuración base, teclado (${KEYMAP_X11}) y SDDM (tema ${SDDM_THEME_ID})..."
 
@@ -26,11 +43,38 @@ localectl set-keymap "$KEYMAP_CONSOLE" 2>/dev/null || true
 localectl set-x11-keymap "$KEYMAP_X11" 2>/dev/null || true
 localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 
-pacman -S --noconfirm --needed sddm sddm-kcm avahi nss-mdns earlyoom >/dev/null
+pacman -S --noconfirm --needed sddm sddm-kcm avahi nss-mdns earlyoom ethtool >/dev/null
 if [ -f /etc/nsswitch.conf ] && ! grep -qE '^hosts:.*mdns(_minimal|4_minimal)' /etc/nsswitch.conf; then
     sed -i -E 's/^hosts:[[:space:]]*mymachines[[:space:]]+/hosts: mymachines mdns_minimal [NOTFOUND=return] /; t; s/^hosts:[[:space:]]*files[[:space:]]+/hosts: files mdns_minimal [NOTFOUND=return] /' /etc/nsswitch.conf
 fi
 systemctl enable --now avahi-daemon.service 2>/dev/null || true
+
+# Habilitar Wake-on-LAN (Magic Packet) en tarjetas Ethernet cableadas al arrancar
+cat << 'EOF_WOL_SH' > /usr/local/bin/aula-enable-wol.sh
+#!/usr/bin/env bash
+for dev in /sys/class/net/*; do
+    iface=$(basename "$dev")
+    [ "$iface" = "lo" ] && continue
+    [ -d "$dev/wireless" ] && continue
+    [ -e "$dev/device" ] || continue
+    ethtool -s "$iface" wol g 2>/dev/null || true
+done
+EOF_WOL_SH
+chmod 0755 /usr/local/bin/aula-enable-wol.sh
+cat << 'EOF_WOL_SVC' > /etc/systemd/system/aula-wol.service
+[Unit]
+Description=Habilitar Wake-on-LAN en interfaces Ethernet de Aula Libre
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aula-enable-wol.sh
+
+[Install]
+WantedBy=multi-user.target
+EOF_WOL_SVC
+systemctl daemon-reload 2>/dev/null || true
+systemctl enable --now aula-wol.service 2>/dev/null || true
 
 # Optimización de memoria para portátiles de 4 GB RAM con ZRAM + swap de respaldo en HDD
 cat << 'EOF_ZRAM_SYSCTL' > /etc/sysctl.d/99-aula-zram.conf

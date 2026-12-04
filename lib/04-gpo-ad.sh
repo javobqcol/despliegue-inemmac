@@ -14,7 +14,12 @@ AGENTE_VER="${AGENTE_VER:-2.5-gpo}"
 echo "[$EQ_NAME] Instalando sincronizador GPO AD (wallpaper, recursos SMB/NFS e inventario)..."
 
 pacman -S --noconfirm --needed cifs-utils nfs-utils curl >/dev/null 2>&1 || true
-mkdir -p /etc/aula-gpo-ad /usr/local/share/backgrounds /run/aula-gpo-ad /run/aula-shares
+mkdir -p /etc/aula-gpo-ad /etc/aula-vigia /usr/local/share/backgrounds /run/aula-gpo-ad /run/aula-shares
+chmod 0750 /etc/aula-vigia
+if [ -f /tmp/aula.token ]; then
+    install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
+    rm -f /tmp/aula.token
+fi
 
 cat << EOF_GPO_CONF > /etc/aula-gpo-ad/gpo.conf
 SERVER_URL="${SERVER_URL}"
@@ -838,9 +843,24 @@ else
 fi
 
 NOW_TS=$(date '+%Y-%m-%d %H:%M:%S')
+HOST_MAC=""
+for dev in /sys/class/net/*; do
+    iface=$(basename "$dev")
+    [ "$iface" = "lo" ] && continue
+    [ -d "$dev/wireless" ] && continue
+    [ -e "$dev/device" ] || continue
+    if [ -r "$dev/address" ]; then
+        cand=$(tr '[:lower:]' '[:upper:]' < "$dev/address" 2>/dev/null || true)
+        if [[ "$cand" =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] && [ "$cand" != "00:00:00:00:00:00" ]; then
+            HOST_MAC="$cand"
+            break
+        fi
+    fi
+done
+
 PAYLOAD=$(python3 -c '
 import json, sys
-host, user, pol, ver, ts, ok, err = sys.argv[1:8]
+host, user, pol, ver, ts, ok, err, mac = sys.argv[1:9]
 print(json.dumps({
     "host": host,
     "user": user,
@@ -851,9 +871,10 @@ print(json.dumps({
     "source": "ad-gpo",
     "timestamp": ts,
     "ok": (ok == "true"),
-    "error": err
+    "error": err,
+    "mac": mac
 }))
-' "$EQ_NAME" "$CUR_USER" "$POL_NAME" "$AGENTE_VER" "$NOW_TS" "$OK_FLAG" "$ERR_MSG")
+' "$EQ_NAME" "$CUR_USER" "$POL_NAME" "$AGENTE_VER" "$NOW_TS" "$OK_FLAG" "$ERR_MSG" "$HOST_MAC")
 
 curl "${CURL_OPTS[@]}" -X POST \
     -H "Content-Type: application/json" \

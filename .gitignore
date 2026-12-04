@@ -6,5 +6,6 @@ __pycache__/
 *.pyc
 dc01-aula-vigia-gpo/
 aula.conf
+aula.token
 
 

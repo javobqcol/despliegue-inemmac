@@ -15,8 +15,11 @@ BASE_DIR = "/opt/aula-libre"
 CONF_FILE = f"{BASE_DIR}/aula.conf"
 PROFILES_FILE = f"{BASE_DIR}/policies/profiles.json"
 STATE_FILE = f"{BASE_DIR}/data/state.json"
+MACS_FILE = f"{BASE_DIR}/data/macs.json"
 SCREENS_DIR = f"{BASE_DIR}/data/screens"
 TOKEN_FILE = "/etc/aula-vigia/token"
+DHCP_LEASES_FILE = "/var/lib/dhcp/dhcpd.leases"
+MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
 INVENTORY_DIR = "/var/lib/aula-libre/inventory"
 WALLPAPER_DIR = "/srv/samba/wallpaper"
@@ -74,6 +77,115 @@ def _load_server_token() -> str:
 def _sanitize_host(raw_host: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]", "", str(raw_host or "").strip()).lstrip(".")
     return (cleaned.upper()[:64] or "UNKNOWN")
+
+
+def _normalize_mac(raw_mac: str) -> str:
+    val = str(raw_mac or "").strip().replace("-", ":").upper()
+    if MAC_RE.match(val) and val != "00:00:00:00:00:00":
+        return val
+    return ""
+
+
+def _arp_mac_for_ip(ip_addr: str) -> str:
+    ip_clean = str(ip_addr or "").replace("::ffff:", "").strip()
+    if not ip_clean or ip_clean in ("127.0.0.1", "::1"):
+        return ""
+    try:
+        with open("/proc/net/arp", "r", encoding="utf-8") as fh:
+            next(fh, None)
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 4 and parts[0] == ip_clean:
+                    mac = _normalize_mac(parts[3])
+                    if mac:
+                        return mac
+    except Exception:
+        pass
+    return ""
+
+
+def load_macs() -> dict[str, str]:
+    macs: dict[str, str] = {}
+    with STATE_LOCK:
+        if os.path.isfile(MACS_FILE):
+            try:
+                with open(MACS_FILE, "r", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                if isinstance(raw, dict):
+                    for k, v in raw.items():
+                        m = _normalize_mac(v)
+                        if m:
+                            macs[_sanitize_host(k)] = m
+            except Exception:
+                pass
+    # Complementar con dhcpd.leases (si existe) sin sobreescribir MACs ya registradas
+    if os.path.isfile(DHCP_LEASES_FILE):
+        try:
+            cur_mac = ""
+            cur_host = ""
+            with open(DHCP_LEASES_FILE, "r", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    s = line.strip()
+                    if s.startswith("lease "):
+                        cur_mac = ""
+                        cur_host = ""
+                    elif s.startswith("hardware ethernet "):
+                        cur_mac = _normalize_mac(s.split()[2].rstrip(";"))
+                    elif s.startswith("client-hostname "):
+                        cur_host = _sanitize_host(s.split(" ", 1)[1].strip().strip('";'))
+                    elif s == "}":
+                        if cur_host and cur_mac and cur_host not in macs:
+                            macs[cur_host] = cur_mac
+                        cur_mac = ""
+                        cur_host = ""
+        except Exception:
+            pass
+    return macs
+
+
+def record_host_mac(host: str, raw_mac: str) -> str:
+    h = _sanitize_host(host)
+    mac = _normalize_mac(raw_mac)
+    if h == "UNKNOWN" or not mac:
+        return ""
+    with STATE_LOCK:
+        cur: dict[str, str] = {}
+        if os.path.isfile(MACS_FILE):
+            try:
+                with open(MACS_FILE, "r", encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    cur = loaded
+            except Exception:
+                cur = {}
+        if cur.get(h) != mac:
+            cur[h] = mac
+            _write_json_atomic(MACS_FILE, cur, mode=0o644)
+    return mac
+
+
+def send_wol_packet(mac_str: str, server_ip: str = "") -> bool:
+    mac = _normalize_mac(mac_str)
+    if not mac:
+        return False
+    payload = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+    targets = ["255.255.255.255"]
+    if server_ip and server_ip.count(".") == 3:
+        parts = server_ip.split(".")
+        bcast = f"{parts[0]}.{parts[1]}.{parts[2]}.255"
+        if bcast not in targets:
+            targets.append(bcast)
+    sent_any = False
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for dst in targets:
+            for port in (9, 7):
+                try:
+                    sock.sendto(payload, (dst, port))
+                    sent_any = True
+                except OSError:
+                    pass
+    return sent_any
 
 
 def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
@@ -467,6 +579,10 @@ class VigiaHandler(BaseHTTPRequestHandler):
                 with open(PROFILES_FILE, encoding="utf-8") as f:
                     profiles = json.load(f)
             host = qs.get("host", [""])[0]
+            if host:
+                arp_mac = _arp_mac_for_ip(self.client_address[0] if self.client_address else "")
+                if arp_mac:
+                    record_host_mac(host, arp_mac)
             mode = effective_mode(state, host) if host else state["mode"]
             muted = effective_mute(state, host) if host else bool(state.get("mute_speakers", False))
             poweroff_id = consume_poweroff(host) if host else ""
@@ -554,6 +670,7 @@ class VigiaHandler(BaseHTTPRequestHandler):
                 return
             prefix = cfg.get("HOST_PREFIX", "LAB-")
             total = int(cfg.get("TOTAL_PCS", 25))
+            macs = load_macs()
             now = time.time()
             hosts = []
             for i in range(1, total + 1):
@@ -577,6 +694,7 @@ class VigiaHandler(BaseHTTPRequestHandler):
                     "online": online,
                     "user": user,
                     "ts": ts,
+                    "mac": macs.get(name.upper(), ""),
                     "mode": effective_mode(state, name),
                     "mute_speakers": effective_mute(state, name),
                 })
@@ -693,6 +811,39 @@ class VigiaHandler(BaseHTTPRequestHandler):
                     return
                 info = queue_poweroff(host=host, all_hosts=False)
                 self._send_json({"ok": True, **info})
+        elif parsed.path == "/api/wol":
+            if not self._require_admin():
+                return
+            data = self._read_json_body(raw)
+            if data is None:
+                return
+            cfg = load_conf()
+            srv_ip = cfg.get("SERVER_IP", "")
+            macs = load_macs()
+            all_hosts = bool(data.get("all", False)) or str(data.get("host", "")).strip().upper() == "ALL"
+            sent, missing = [], []
+            if all_hosts:
+                prefix = cfg.get("HOST_PREFIX", "LAB-")
+                total = int(cfg.get("TOTAL_PCS", 25))
+                targets = [f"{prefix}{i:02d}".upper() for i in range(1, total + 1)]
+                for h in targets:
+                    m = macs.get(h, "")
+                    if m and send_wol_packet(m, srv_ip):
+                        sent.append(h)
+                    else:
+                        missing.append(h)
+            else:
+                h = _sanitize_host(data.get("host", ""))
+                m = _normalize_mac(data.get("mac", "")) or macs.get(h, "")
+                if h == "UNKNOWN":
+                    self._send_json({"ok": False, "error": "invalid_host"}, 400)
+                    return
+                if not m:
+                    self._send_json({"ok": False, "error": "mac_not_found", "host": h}, 404)
+                    return
+                if send_wol_packet(m, srv_ip):
+                    sent.append(h)
+            self._send_json({"ok": True, "sent": sent, "missing": missing})
         elif parsed.path in ("/api/inventory", "/api/gpo-status"):
             if not self._require_client_auth():
                 return
@@ -703,6 +854,10 @@ class VigiaHandler(BaseHTTPRequestHandler):
             hname = _sanitize_host(data.get("host"))
             data["host"] = hname
             data.setdefault("timestamp", time.strftime("%Y-%m-%d %H:%M:%S"))
+            rep_mac = _normalize_mac(data.get("mac", "")) or _arp_mac_for_ip(self.client_address[0] if self.client_address else "")
+            if rep_mac:
+                data["mac"] = rep_mac
+                record_host_mac(hname, rep_mac)
             final_path = os.path.join(INVENTORY_DIR, f"{hname}.json")
             _write_json_atomic(final_path, data, mode=0o644)
             self._send_json({"ok": True, "host": hname})
@@ -712,6 +867,9 @@ class VigiaHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             host = _sanitize_host(qs.get("host", ["UNKNOWN"])[0])
             user = qs.get("user", [""])[0]
+            arp_mac = _arp_mac_for_ip(self.client_address[0] if self.client_address else "")
+            if arp_mac:
+                record_host_mac(host, arp_mac)
             os.makedirs(SCREENS_DIR, exist_ok=True)
             _write_bytes_atomic(f"{SCREENS_DIR}/{host}.jpg", raw, mode=0o644)
             _write_json_atomic(f"{SCREENS_DIR}/{host}.json", {"user": user, "ts": time.time()}, mode=0o644)

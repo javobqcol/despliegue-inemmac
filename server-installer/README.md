@@ -21,6 +21,7 @@ Al ejecutar `sudo ./install-server.sh`, un asistente interactivo en colores te g
 - **Opcionales (desactivados por defecto):**
   4. `04-opt-freeradius.sh`: FreeRADIUS 3.0 (`EAP` + `MSCHAP` + `ntlm_auth` contra Samba AD) para Wi-Fi Enterprise 802.1X.
   5. `05-opt-pihole.sh`: Pi-hole en el puerto `:5300` como `dns forwarder` de Samba AD.
+  6. `06-opt-pacman-cache.sh`: Caché local de paquetes Arch Linux (`nginx` en puerto `:8088`, tope 8 GB / 30 días) para descargar actualizaciones una sola vez para todo el salón.
 
 ## Uso en un equipo o VM Debian 13 limpio
 1. Copia la carpeta `server-installer/` al servidor (o clona el repositorio) y ejecuta:
@@ -31,5 +32,6 @@ Al ejecutar `sudo ./install-server.sh`, un asistente interactivo en colores te g
 2. Sigue los 5 pasos guiados. Todo el detalle técnico se guarda en `/var/log/aula-libre-install.log` (y si algo falla, verás las últimas 20 líneas directamente en pantalla).
 3. Al terminar, el instalador ejecuta una **comprobación final de salud** de cada servicio y genera `/opt/aula-libre/aula-cliente.conf` listo para usar junto al orquestador de clientes `aula.sh`.
 
-## Respaldo externo
-Desde tu equipo de administración, puedes sacar un respaldo completo de Samba AD + configuraciones + wallpapers hacia tu PC o USB usando `../backup-dc01.sh`.
+## Respaldo y restauración externa
+- **Respaldo completo:** ejecuta `../backup-dc01.sh` desde tu PC para descargar Samba AD offline + configuraciones + wallpapers en un único `.tar.gz`.
+- **Restauración ante desastres:** ejecuta `../restore-server.sh` para restaurar configuraciones (sin sobreescribir `/etc/fstab`) y opcionalmente la base completa de Samba AD en el mismo servidor o en un equipo de reemplazo.

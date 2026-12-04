@@ -112,13 +112,16 @@ TOTAL_PCS="${TOTAL_PCS:-25}"
 EXEMPT_GROUP="${EXEMPT_GROUP:-Docentes}"
 ADMIN_USER="${ADMIN_USER:-}"
 API_PORT="${API_PORT:-8765}"
+ENABLE_API_TOKEN="${ENABLE_API_TOKEN:-0}"
+PACMAN_CACHE_PORT="${PACMAN_CACHE_PORT:-8088}"
 
-# Módulos: 1=Samba AD, 2=DHCP+DDNS, 3=Cockpit+Vigía+GPO, 4=FreeRADIUS (opt), 5=Pi-hole (opt)
+# Módulos: 1=Samba AD, 2=DHCP+DDNS, 3=Cockpit+Vigía+GPO, 4=FreeRADIUS (opt), 5=Pi-hole (opt), 6=Caché Pacman (opt)
 MOD_1=1
 MOD_2=1
 MOD_3=1
 MOD_4=0
 MOD_5=0
+MOD_6=0
 
 compute_network_vars() {
     local cidr="$1"
@@ -363,6 +366,16 @@ step_3_lab() {
         "Déjalo vacío si solo usarás el grupo '${EXEMPT_GROUP}'."
     ui_ask API_PORT "Puerto del servidor REST Aula Vigía" "$API_PORT" \
         "Por defecto 8765 (debe coincidir con SERVER_URL en los equipos clientes)."
+
+    echo ""
+    ui_hint "Recomendado en producción: exige X-Aula-Token a los clientes (se distribuye con aula.sh opción 9)."
+    if ui_confirm "¿Activar token de seguridad API (/etc/aula-vigia/token) en este servidor?" "N"; then
+        ENABLE_API_TOKEN="1"
+        ui_ok "Se generará /etc/aula-vigia/token (0600 root:root) en el Módulo 3."
+    else
+        ENABLE_API_TOKEN="0"
+        ui_info "API en modo compatible (puedes activar el token luego desde aula.sh opción 9)."
+    fi
 }
 
 # ==============================================================================
@@ -371,29 +384,32 @@ step_3_lab() {
 step_4_modules() {
     while true; do
         ui_section "Paso 4/5" "Selección de Módulos a Instalar" \
-            "Escribe el número (1-5) para activar/desactivar un módulo, o pulsa Enter para continuar."
+            "Escribe el número (1-6) para activar/desactivar un módulo, o pulsa Enter para continuar."
 
-        local s1 s2 s3 s4 s5
+        local s1 s2 s3 s4 s5 s6
         [ "$MOD_1" = "1" ] && s1="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s1="${C_GRAY}[  apagado] ${C_RESET}"
         [ "$MOD_2" = "1" ] && s2="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s2="${C_GRAY}[  apagado] ${C_RESET}"
         [ "$MOD_3" = "1" ] && s3="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s3="${C_GRAY}[  apagado] ${C_RESET}"
         [ "$MOD_4" = "1" ] && s4="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s4="${C_GRAY}[  apagado] ${C_RESET}"
         [ "$MOD_5" = "1" ] && s5="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s5="${C_GRAY}[  apagado] ${C_RESET}"
+        [ "$MOD_6" = "1" ] && s6="${C_GREEN}[✔ ACTIVO]  ${C_RESET}" || s6="${C_GRAY}[  apagado] ${C_RESET}"
 
         printf '  %s[1]%s %s %sNÚCLEO  %s  Samba AD DC + Avahi mDNS (*.local) + OUs + Shares + ZRAM + SMART\n' \
             "${C_CYAN}" "${C_RESET}" "$s1" "${C_BLUE}" "${C_RESET}"
         printf '  %s[2]%s %s %sNÚCLEO  %s  Servidor DHCP + DDNS automático a Samba AD\n' \
             "${C_CYAN}" "${C_RESET}" "$s2" "${C_BLUE}" "${C_RESET}"
         printf '      %s⚠ Si pruebas en una VM conectada a una red que YA tiene DHCP, desactiva [2].%s\n' "${C_YELLOW}" "${C_RESET}"
-        printf '  %s[3]%s %s %sNÚCLEO  %s  Cockpit (:9090) + Aula Vigía (tmpfs SSD) + Políticas AD (GPO)\n' \
+        printf '  %s[3]%s %s %sNÚCLEO  %s  Cockpit (:9090) + Aula Vigía (tmpfs SSD + WoL) + Políticas AD (GPO)\n' \
             "${C_CYAN}" "${C_RESET}" "$s3" "${C_BLUE}" "${C_RESET}"
         printf '  %s[4]%s %s %sOPCIONAL%s  FreeRADIUS 3.0 (autenticación Wi-Fi 802.1X contra Samba AD)\n' \
             "${C_CYAN}" "${C_RESET}" "$s4" "${C_MAGENTA}" "${C_RESET}"
         printf '  %s[5]%s %s %sOPCIONAL%s  Pi-hole (filtro de publicidad/dominios DNS en puerto :5300)\n' \
             "${C_CYAN}" "${C_RESET}" "$s5" "${C_MAGENTA}" "${C_RESET}"
+        printf '  %s[6]%s %s %sOPCIONAL%s  Caché local de Pacman (nginx :%s — acelera pacman -Syu en el aula)\n' \
+            "${C_CYAN}" "${C_RESET}" "$s6" "${C_MAGENTA}" "${C_RESET}" "$PACMAN_CACHE_PORT"
 
         echo ""
-        printf '  %s?%s Número a alternar (1-5) o pulsa %sEnter%s para continuar: ' "${C_MAGENTA}" "${C_RESET}" "${C_GREEN}" "${C_RESET}"
+        printf '  %s?%s Número a alternar (1-6) o pulsa %sEnter%s para continuar: ' "${C_MAGENTA}" "${C_RESET}" "${C_GREEN}" "${C_RESET}"
         local choice=""
         IFS= read -r choice || true
         case "$choice" in
@@ -402,15 +418,16 @@ step_4_modules() {
             3) MOD_3=$((1 - MOD_3)) ;;
             4) MOD_4=$((1 - MOD_4)) ;;
             5) MOD_5=$((1 - MOD_5)) ;;
+            6) MOD_6=$((1 - MOD_6)) ;;
             ""|c|C)
-                if [ $((MOD_1 + MOD_2 + MOD_3 + MOD_4 + MOD_5)) -eq 0 ]; then
+                if [ $((MOD_1 + MOD_2 + MOD_3 + MOD_4 + MOD_5 + MOD_6)) -eq 0 ]; then
                     ui_err "Debes dejar al menos un módulo activo."
                     sleep 1
                     continue
                 fi
                 break
                 ;;
-            *) ui_warn "Opción no reconocida. Usa 1, 2, 3, 4, 5 o Enter." ;;
+            *) ui_warn "Opción no reconocida. Usa 1, 2, 3, 4, 5, 6 o Enter." ;;
         esac
     done
 
@@ -488,6 +505,7 @@ step_5_review_and_confirm() {
         [ "$MOD_3" = "1" ] && mods_label+="Cockpit+Vigía+GPO "
         [ "$MOD_4" = "1" ] && mods_label+="FreeRADIUS "
         [ "$MOD_5" = "1" ] && mods_label+="Pi-hole "
+        [ "$MOD_6" = "1" ] && mods_label+="Caché-Pacman(:${PACMAN_CACHE_PORT}) "
 
         ui_section "Paso 5/5" "Resumen de Instalación" \
             "Revisa todo antes de modificar el sistema. Puedes editar cualquier sección."
@@ -565,6 +583,7 @@ final_health_check() {
     }
     [ "$MOD_4" = "1" ] && check_svc freeradius "FreeRADIUS 3.0 (802.1X)"
     [ "$MOD_5" = "1" ] && check_svc pihole-FTL "Pi-hole DNS (:5300)"
+    [ "$MOD_6" = "1" ] && check_svc nginx "Caché local de Pacman (:${PACMAN_CACHE_PORT})"
 
     local last_n
     last_n=$(printf '%02d' "$TOTAL_PCS")
@@ -598,7 +617,8 @@ step_5_review_and_confirm
 
 export DC_HOSTNAME DOMAIN REALM WORKGROUP AD_ADMIN_PASS NET_IFACE SERVER_CIDR DC_IP NET_PREFIX \
        SUBNET_ADDR NETMASK BROADCAST_ADDR REV_ZONE GATEWAY DHCP_START DHCP_END \
-       DNS_FORWARDER SCHOOL_NAME HOST_PREFIX TOTAL_PCS EXEMPT_GROUP ADMIN_USER API_PORT
+       DNS_FORWARDER SCHOOL_NAME HOST_PREFIX TOTAL_PCS EXEMPT_GROUP ADMIN_USER API_PORT \
+       ENABLE_API_TOKEN PACMAN_CACHE_PORT
 
 apply_static_ip_if_requested
 
@@ -607,7 +627,8 @@ for mod in \
     "02-dhcp-ddns.sh" \
     "03-cockpit-aula.sh" \
     "04-opt-freeradius.sh" \
-    "05-opt-pihole.sh"
+    "05-opt-pihole.sh" \
+    "06-opt-pacman-cache.sh"
 do
     # shellcheck source=/dev/null
     source "${MODULES_DIR}/${mod}"
@@ -618,9 +639,12 @@ done
 [ "$MOD_3" = "1" ] && run_mod_03_cockpit_aula
 [ "$MOD_4" = "1" ] && run_mod_04_freeradius
 [ "$MOD_5" = "1" ] && run_mod_05_pihole
+[ "$MOD_6" = "1" ] && run_mod_06_pacman_cache
 
 # Generar archivo aula.conf sugerido para el orquestador cliente (aula.sh)
 mkdir -p /opt/aula-libre
+PAC_CACHE_LINE=""
+[ "$MOD_6" = "1" ] && PAC_CACHE_LINE="http://${DC_IP}:${PACMAN_CACHE_PORT}"
 cat << EOF_CLIENT_CONF > /opt/aula-libre/aula-cliente.conf
 # Copia este archivo como 'aula.conf' junto a aula.sh en tu equipo de administración
 SCHOOL_NAME="${SCHOOL_NAME}"
@@ -633,6 +657,7 @@ DC_FQDN="${DC_HOSTNAME}.${DOMAIN}"
 SERVER_IP="${DC_IP}"
 API_PORT="${API_PORT}"
 SERVER_URL="http://${DC_IP}:${API_PORT}"
+PACMAN_CACHE_URL="${PAC_CACHE_LINE}"
 HOST_PREFIX="${HOST_PREFIX}"
 EQUIPOS_TOTAL=${TOTAL_PCS}
 USUARIO="estudiante"
