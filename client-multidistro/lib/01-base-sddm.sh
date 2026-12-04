@@ -354,8 +354,15 @@ Rectangle {
 EOF_QML
 sed -i "s|__SCHOOL_QML__|${SCHOOL_QML}|g; s|__SUBTITLE_QML__|${SUBTITLE_QML}|g" "$THEME_DIR/Main.qml"
 
-rm -f /etc/sddm.conf.d/20-theme-maldives.conf
-cat << EOF_CONF > /etc/sddm.conf.d/10-aula-login.conf
+rm -f /etc/sddm.conf.d/20-theme-maldives.conf /etc/sddm.conf.d/10-aula-login.conf
+# En Fedora/Debian, kde_settings.conf (empieza por 'k') o /etc/sddm.conf pisan archivos 10-*.conf
+if [ -f /etc/sddm.conf ]; then
+    sed -i -E 's/^[[:space:]]*Current[[:space:]]*=/# &/' /etc/sddm.conf
+fi
+if [ -f /etc/sddm.conf.d/kde_settings.conf ]; then
+    sed -i -E 's/^[[:space:]]*Current[[:space:]]*=/# &/' /etc/sddm.conf.d/kde_settings.conf
+fi
+cat << EOF_CONF > /etc/sddm.conf.d/zz-aula-login.conf
 [General]
 DisplayServer=wayland
 
@@ -545,7 +552,7 @@ AccuracySec=30s
 WantedBy=timers.target
 EOF_WP_TMR
 
-aula_selinux_relabel /usr/local/bin/aula-enable-wol.sh /usr/local/bin/aula-sddm-wallpaper.sh /etc/systemd/system/aula-wol.service /etc/systemd/system/aula-sddm-wallpaper.service /etc/systemd/system/aula-sddm-wallpaper.timer /usr/share/sddm/themes/"${SDDM_THEME_ID}"
+aula_selinux_relabel /usr/local/share/backgrounds /etc/sddm.conf.d /usr/local/bin/aula-enable-wol.sh /usr/local/bin/aula-sddm-wallpaper.sh /etc/systemd/system/aula-wol.service /etc/systemd/system/aula-sddm-wallpaper.service /etc/systemd/system/aula-sddm-wallpaper.timer /usr/share/sddm/themes/"${SDDM_THEME_ID}"
 systemctl daemon-reload
 systemctl enable --now aula-sddm-wallpaper.timer
 echo "[$EQ_NAME] ✔ SDDM Wayland, teclado (${KEYMAP_X11}) y tema '${SDDM_THEME_ID}' desplegados (${AULA_DISTRO_ID})."
