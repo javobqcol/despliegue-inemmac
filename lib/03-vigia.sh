@@ -16,7 +16,6 @@ find /etc/opt/chrome -type d -exec chmod 755 {} +
 chmod 0755 /etc/aula-vigia
 if [ -f /tmp/aula.token ]; then
     install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
-    rm -f /tmp/aula.token
 fi
 [ -f /etc/aula-vigia/token ] && chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token
 

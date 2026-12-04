@@ -22,7 +22,8 @@ elif command -v apt-get >/dev/null 2>&1; then
     AULA_PKG_MGR="apt"
 fi
 
-echo "[$(hostname -s)] Distro detectada: ${PRETTY_NAME:-$AULA_DISTRO_ID} (gestor: ${AULA_PKG_MGR:-desconocido})"
+_AULA_H=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
+echo "[$_AULA_H] Distro detectada: ${PRETTY_NAME:-$AULA_DISTRO_ID} (gestor: ${AULA_PKG_MGR:-desconocido})"
 
 AULA_APT_UPDATED=0
 
@@ -84,7 +85,7 @@ aula_pkg_install() {
                 esac
                 ;;
             *)
-                echo "[$(hostname -s)] ERROR: gestor de paquetes no soportado (requiere pacman, dnf o apt-get)." >&2
+                echo "[$(uname -n | cut -d. -f1)] ERROR: gestor de paquetes no soportado (requiere pacman, dnf o apt-get)." >&2
                 return 1
                 ;;
         esac
@@ -111,7 +112,7 @@ aula_pkg_install() {
 }
 
 aula_pkg_upgrade() {
-    echo "[$(hostname -s)] Actualizando paquetes del sistema (${AULA_PKG_MGR})..."
+    echo "[$(uname -n | cut -d. -f1)] Actualizando paquetes del sistema (${AULA_PKG_MGR})..."
     case "$AULA_PKG_MGR" in
         pacman) pacman -Syu --noconfirm ;;
         dnf)    dnf upgrade -y ;;

@@ -18,7 +18,6 @@ mkdir -p /etc/aula-gpo-ad /etc/aula-vigia /usr/local/share/backgrounds /run/aula
 chmod 0755 /etc/aula-vigia
 if [ -f /tmp/aula.token ]; then
     install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
-    rm -f /tmp/aula.token
 fi
 
 cat << EOF_GPO_CONF > /etc/aula-gpo-ad/gpo.conf

@@ -238,15 +238,18 @@ while IFS= read -r linea; do
         5.*) INSTALL_SSH_KEY=1 ;;
         6.*)
             cat << 'EOF_TOK_INST' >> "$SCRIPT_FINAL"
+_HSHORT=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
 if [ -f /tmp/aula.token ]; then
     mkdir -p /etc/aula-vigia
     chmod 0755 /etc/aula-vigia
     install -m 0600 -o root -g root /tmp/aula.token /etc/aula-vigia/token
-    rm -f /tmp/aula.token
     aula_selinux_relabel /etc/aula-vigia
-    echo "[$(hostname -s)] ✔ Token de seguridad API (/etc/aula-vigia/token) instalado (0600 root:root)."
+    echo "[$_HSHORT] ✔ Token de seguridad API (/etc/aula-vigia/token) instalado (0600 root:root)."
+elif [ -s /etc/aula-vigia/token ]; then
+    chown root:root /etc/aula-vigia/token && chmod 0600 /etc/aula-vigia/token
+    echo "[$_HSHORT] ✔ Token de seguridad API (/etc/aula-vigia/token) ya instalado (0600 root:root)."
 else
-    echo "[$(hostname -s)] ✘ No se recibió /tmp/aula.token." >&2
+    echo "[$_HSHORT] ✘ No se recibió /tmp/aula.token." >&2
     exit 1
 fi
 EOF_TOK_INST
