@@ -51,6 +51,7 @@ aula_pkg_install() {
                     tk)          pkgs+=(tk) ;;
                     ldap)        pkgs+=(python-ldap3 python-gssapi python-cryptography) ;;
                     shares)      pkgs+=(cifs-utils nfs-utils) ;;
+                    ad_join)     pkgs+=(samba krb5 sssd openldap cyrus-sasl-gssapi) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
@@ -66,6 +67,7 @@ aula_pkg_install() {
                     tk)          pkgs+=(python3-tkinter) ;;
                     ldap)        pkgs+=(python3-ldap3 python3-gssapi python3-cryptography) ;;
                     shares)      pkgs+=(cifs-utils nfs-utils) ;;
+                    ad_join)     pkgs+=(samba-common-tools krb5-workstation sssd sssd-ad sssd-tools oddjob oddjob-mkhomedir authselect) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
@@ -81,6 +83,7 @@ aula_pkg_install() {
                     tk)          pkgs+=(python3-tk) ;;
                     ldap)        pkgs+=(python3-ldap3 python3-gssapi python3-cryptography) ;;
                     shares)      pkgs+=(cifs-utils nfs-common) ;;
+                    ad_join)     pkgs+=(samba-common-bin krb5-user sssd sssd-ad sssd-tools libpam-sss libnss-sss) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;

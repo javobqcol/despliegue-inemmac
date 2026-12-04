@@ -60,6 +60,7 @@ export SCHOOL_NAME LAB_SUBTITLE DOMAIN REALM DC_HOSTNAME DC_FQDN \
 
 for mod in \
     "00-pkg-compat.sh" \
+    "00-ad-join.sh" \
     "01-base-sddm.sh" \
     "02-gpo-kde.sh" \
     "03-vigia.sh" \
@@ -95,6 +96,7 @@ gum style \
     "Usa ↑/↓ para moverte • Espacio o x para marcar • Enter para confirmar"
 
 ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
+    "0. Unir equipo al dominio Active Directory (sin AUR/yay)" \
     "1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL)" \
     "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
     "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
@@ -190,6 +192,24 @@ if grep -q "^6\." <<< "$ACCIONES" && [ ! -s "${REPO_ROOT}/aula.token" ]; then
     fi
 fi
 
+AD_JOIN_USER="Administrator"
+AD_JOIN_OU="Computadores_laboratorio"
+AD_JOIN_PASS=""
+if grep -q "^0\." <<< "$ACCIONES"; then
+    echo ""
+    echo "▶ Credenciales de Active Directory para unir los equipos a ${REALM}:"
+    AD_JOIN_USER=$(gum input --value "Administrator" --prompt "Usuario AD con permiso para unir equipos: ")
+    AD_JOIN_USER="${AD_JOIN_USER:-Administrator}"
+    AD_JOIN_OU=$(gum input --value "Computadores_laboratorio" --prompt "OU destino de equipos en AD: ")
+    printf "Contraseña de '%s@%s': " "$AD_JOIN_USER" "$REALM"
+    IFS= read -rs AD_JOIN_PASS
+    echo ""
+    if [ -z "$AD_JOIN_PASS" ]; then
+        echo "Contraseña AD vacía. Cancelado."
+        exit 1
+    fi
+fi
+
 printf "Contraseña de '%s' (una sola vez): " "$SSH_USER"
 IFS= read -rs CLAVE_COMUN
 echo ""
@@ -202,7 +222,7 @@ TMP_BASE="/dev/shm"
 [ -d "$TMP_BASE" ] && [ -w "$TMP_BASE" ] || TMP_BASE="/tmp"
 SCRIPT_FINAL=$(mktemp "${TMP_BASE}/aula_md_script.XXXXXX")
 chmod 0700 "$SCRIPT_FINAL"
-trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN' EXIT INT TERM
+trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN AD_JOIN_PASS' EXIT INT TERM
 
 {
     printf '#!/usr/bin/env bash\n'
@@ -222,6 +242,8 @@ trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN' EXIT INT TERM
     printf 'export SDDM_THEME_ID=%q\n' "$SDDM_THEME_ID"
     printf 'export AGENTE_VER=%q\n' "$AGENTE_VER"
     printf 'export PACMAN_CACHE_URL=%q\n' "$PACMAN_CACHE_URL"
+    printf 'export AD_JOIN_USER=%q\n' "$AD_JOIN_USER"
+    printf 'export AD_JOIN_OU=%q\n' "$AD_JOIN_OU"
 } > "$SCRIPT_FINAL"
 
 # Inyectar capa de compatibilidad multi-distro (pacman / dnf / apt + SELinux)
@@ -231,6 +253,7 @@ HAS_REMOTE_PAYLOAD=0
 INSTALL_SSH_KEY=0
 while IFS= read -r linea; do
     case "$linea" in
+        0.*) payload_ad_join >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         1.*) payload_base >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         2.*) payload_gpo >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         3.*) payload_vigia >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
@@ -277,7 +300,7 @@ for EQ in "${OBJETIVOS[@]}"; do
         install_ssh_key_on_host "$TARGET_HOST" "$CLAVE_COMUN" || HOST_OK=0
     fi
     if [ "$HOST_OK" = "1" ] && [ "$HAS_REMOTE_PAYLOAD" = "1" ]; then
-        run_on_host "$TARGET_HOST" "$SCRIPT_FINAL" "$CLAVE_COMUN" "$ACCIONES" "$FILES_DIR" || HOST_OK=0
+        run_on_host "$TARGET_HOST" "$SCRIPT_FINAL" "$CLAVE_COMUN" "$ACCIONES" "$FILES_DIR" "$EQ" || HOST_OK=0
     fi
     if [ "$HOST_OK" = "1" ]; then
         EXITOSOS+=("$EQ")

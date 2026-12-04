@@ -94,10 +94,12 @@ run_on_host() {
     tmp_out=$(mktemp /dev/shm/aula_out_XXXXXX)
     : > "$tmp_out"
 
+    local remote_adp="/dev/shm/.aula_adp_$$.tmp"
+    local target_eq_label="${6:-$host}"
     local remote_cmd
-    remote_cmd="set -e; IFS= read -r _P; printf '%s\n' \"\$_P\" | sudo -S -p '' -v >/dev/null 2>&1; unset _P; chmod 0700 '$remote_script'; echo '[$host] Privilegios sudo activos, iniciando tareas...'; (while true; do sleep 45; sudo -n -v >/dev/null 2>&1 || exit 0; done) 2>/dev/null & _KP=\$!; trap 'kill \$_KP 2>/dev/null || true; rm -f '$remote_script' /tmp/sddm-login.jpg /tmp/kde-gpo-sync.py /tmp/aula.token 2>/dev/null || true' EXIT; SERVER_URL='${SERVER_URL}' AGENTE_VER='${AGENTE_VER}' sudo -n -E stdbuf -oL -eL bash '$remote_script'"
+    remote_cmd="set -e; IFS= read -r _P; IFS= read -r _ADP || true; printf '%s\n' \"\$_P\" | sudo -S -p '' -v >/dev/null 2>&1; unset _P; if [ -n \"\$_ADP\" ]; then printf '%s' \"\$_ADP\" | sudo -n bash -c 'umask 077; cat > ${remote_adp}'; unset _ADP; fi; chmod 0700 '$remote_script'; echo '[$host] Privilegios sudo activos, iniciando tareas...'; (while true; do sleep 45; sudo -n -v >/dev/null 2>&1 || exit 0; done) 2>/dev/null & _KP=\$!; trap 'kill \$_KP 2>/dev/null || true; sudo -n rm -f ${remote_adp} 2>/dev/null || true; rm -f '$remote_script' /tmp/sddm-login.jpg /tmp/kde-gpo-sync.py /tmp/aula.token 2>/dev/null || true' EXIT; sudo -n env AD_PASS_FILE='${remote_adp}' TARGET_EQ_NAME='${target_eq_label}' SERVER_URL='${SERVER_URL}' AGENTE_VER='${AGENTE_VER}' stdbuf -oL -eL bash '$remote_script'"
 
-    printf '%s\n' "$sudo_pass" | _aula_run_auth_cmd "$sudo_pass" \
+    printf '%s\n%s\n' "$sudo_pass" "${AD_JOIN_PASS:-}" | _aula_run_auth_cmd "$sudo_pass" \
         ssh -T "${SSH_BASE_OPTS[@]}" \
         "${SSH_USER}@${host}" "$remote_cmd" 2>&1 | stdbuf -oL -eL tee -a "$tmp_out"
     local ssh_rc=${PIPESTATUS[1]}

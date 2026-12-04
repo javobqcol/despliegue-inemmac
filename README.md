@@ -165,6 +165,7 @@ Ejecuta el orquestador interactivo:
 ```
 
 1. Marca con **Espacio** las tareas a aplicar (puedes combinar varias):
+   - **`0. Unir equipo al dominio Active Directory (sin AUR/yay)`**: para equipos recién instalados que solo tienen `sshd` arriba — instala paquetes oficiales (`samba`, `krb5`, `sssd`, `cifs-utils`, `avahi`, `nss-mdns`), configura NTP/DNS/Kerberos, ejecuta `net ads join` en `OU=Computadores_laboratorio`, genera `/etc/krb5.keytab`, configura SSSD y `pam_mkhomedir.so` sin depender de AUR ni `yay`.
    - **`1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL)`**: zona horaria, teclado, Avahi mDNS, tuning ZRAM + `earlyoom`, Wake-on-LAN, caché Pacman (si está configurado), tema QML de SDDM Wayland y sincronización de fondo SDDM.
    - **`2. Aplicar políticas KDE (GPO) a usuarios de dominio`**: desactiva KWallet, configura Chrome Flatpak, instala `kde-gpo-sync.py` en PAM (`sddm`) y exporta `XDG_CONFIG_DIRS` para Plasma Wayland.
    - **`3. Instalar monitor de pantallas en vivo (Aula Vigía)`**: instala agente `aula-vigia.sh`, helper privilegiado `aula-vigia-sync.py`, wrapper de `konsole`, regla Polkit USB, regla KWin y timer de usuario cada 5s.

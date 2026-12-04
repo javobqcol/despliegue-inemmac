@@ -10,14 +10,13 @@
 | **Debian 13 KDE / Kubuntu** | `apt` | Fallback automático `magick` → `convert` y nombres de paquetes Debian |
 
 ## Cómo probar en una VM con Fedora KDE (o Debian/Kubuntu KDE)
-1. Asegúrate de tener `sshd` activo en la VM cliente (`sudo systemctl enable --now sshd`) y un usuario con `sudo`.
-2. Si vas a probar políticas de dominio, une la VM al dominio Samba AD (`realm join <dominio>` o SSSD).
-3. Desde tu equipo de administración ejecuta:
+1. En la VM recién instalada, lo único que necesitas es `sshd` activo (`sudo systemctl enable --now sshd`) y un usuario con `sudo`.
+2. Desde tu equipo de administración ejecuta:
    ```bash
    cd client-multidistro
    ./aula-md.sh
    ```
-4. En el selector de equipos elige **`+ Ingresar IP o hostname manual (ej. VM Fedora KDE)`** para apuntar directamente a tu VM sin tocar `aula.conf`.
+3. Marca **`0. Unir equipo al dominio Active Directory`** junto con `1..4` (y en el selector de equipos elige **`+ Ingresar IP o hostname manual`**) para unirla al dominio y desplegar todo desde cero sin tocar `aula.conf`.
 
 ## Nota sobre SELinux en Fedora
 El módulo `00-pkg-compat.sh` ejecuta `restorecon -RF` sobre todos los scripts y reglas instaladas (`/usr/local/bin/*`, `/etc/pam.d/*`, `/etc/polkit-1/*`, `/etc/systemd/*`). Si en pruebas en Fedora notas algún bloqueo de `pam_exec` o `polkit`, revisa con:
