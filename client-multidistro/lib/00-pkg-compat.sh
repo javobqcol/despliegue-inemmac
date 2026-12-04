@@ -95,6 +95,11 @@ aula_pkg_install() {
 
     case "$AULA_PKG_MGR" in
         pacman)
+            if [ -f /var/lib/pacman/db.lck ]; then
+                local _w=0
+                while pgrep -x pacman >/dev/null 2>&1 && [ "$_w" -lt 30 ]; do sleep 2; _w=$((_w + 2)); done
+                [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1 && rm -f /var/lib/pacman/db.lck
+            fi
             pacman -S --noconfirm --needed "${pkgs[@]}" >/dev/null
             ;;
         dnf)

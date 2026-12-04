@@ -189,6 +189,22 @@ trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN' EXIT INT TERM
     printf 'export SDDM_THEME_ID=%q\n' "$SDDM_THEME_ID"
     printf 'export AGENTE_VER=%q\n' "$AGENTE_VER"
     printf 'export PACMAN_CACHE_URL=%q\n' "$PACMAN_CACHE_URL"
+    cat << 'EOF_PAC_LOCK'
+# Recuperación automática si quedó un /var/lib/pacman/db.lck huérfano por corte de luz
+_aula_clean_pacman_lock() {
+    [ -f /var/lib/pacman/db.lck ] || return 0
+    local waited=0
+    while pgrep -x pacman >/dev/null 2>&1 && [ "$waited" -lt 30 ]; do
+        sleep 2
+        waited=$((waited + 2))
+    done
+    if [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1; then
+        echo "[$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)] ⚠ Eliminando bloqueo huérfano /var/lib/pacman/db.lck..."
+        rm -f /var/lib/pacman/db.lck
+    fi
+}
+_aula_clean_pacman_lock
+EOF_PAC_LOCK
 } > "$SCRIPT_FINAL"
 
 HAS_REMOTE_PAYLOAD=0

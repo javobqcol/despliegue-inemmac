@@ -119,6 +119,11 @@ PYPAMKIOSK
     exit 0
 fi
 
+# Evitar carreras si coinciden el timer y una ejecución manual o tras PAM
+mkdir -p /run/aula-gpo-ad
+exec 9>/run/aula-gpo-ad/sync.lock
+flock -w 25 9 || exit 0
+
 CUR_USER=""
 CUR_UID=""
 FALLBACK_USER=""
@@ -184,7 +189,7 @@ from urllib.request import Request, urlopen
 cur_user = sys.argv[1]
 cur_uid = int(sys.argv[2] or "0")
 server_url = os.environ.get("SERVER_URL", "http://127.0.0.1:8765").rstrip("/")
-realm = os.environ.get("REALM", "AULA.COLEGIO.LOCAL")
+realm = os.environ.get("REALM", "AD.COLEGIO.LAN")
 eq_name = os.environ.get("EQ_NAME", "").split(".")[0].upper()
 
 raw = os.environ.get("GPO_JSON", "")
@@ -211,7 +216,7 @@ for pol_dir in ("/etc/opt/chrome/policies/managed", "/etc/chromium/policies/mana
     legacy = os.path.join(pol_dir, "aula-policy.json")
     if os.path.exists(legacy):
         os.remove(legacy)
-    tmp_path = os.path.join(pol_dir, ".10-aula-gpo.json.tmp")
+    tmp_path = os.path.join(pol_dir, f".10-aula-gpo.json.{os.getpid()}.tmp")
     final_path = os.path.join(pol_dir, "10-aula-gpo.json")
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(chrome_pol, f, indent=2)
