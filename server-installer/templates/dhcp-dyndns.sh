@@ -9,9 +9,14 @@ export PATH=/usr/bin:/usr/sbin:/bin:/sbin:/usr/local/bin
 action="$1"
 ip="$2"
 DHCID="$3"
-name="${4%%.*}"
+raw_name="${4%%.*}"
+# Sanitizar hostname (evitar espacios o caracteres especiales de dispositivos externos)
+name=$(printf '%s' "$raw_name" | tr -cd 'A-Za-z0-9-')
 
 if [ "$action" = "add" ]; then
+    if [ -z "$name" ]; then
+        exit 0
+    fi
     if ! wbinfo -n "${name}$" >/dev/null 2>&1; then
         logger "[dyndns] La máquina '$name' no es del AD (o no tiene cuenta $). Saltando."
         exit 0
@@ -54,11 +59,20 @@ SAMBATOOL=$(command -v samba-tool)
 MINVER=$($SAMBATOOL -V | grep -o '[0-9]*' | tr '\n' ' ' | awk '{print $2}')
 [ "$MINVER" -gt '14' ] && KTYPE="--use-kerberos=required" || KTYPE="-k yes"
 
-Server=$(hostname -s)
-domain=$(hostname -d)
-[[ -z "${domain}" ]] && exit 1
+Server=$(hostname -s 2>/dev/null || uname -n | cut -d. -f1)
+domain=$(hostname -d 2>/dev/null || true)
+if [ -z "${domain}" ] && [ -r /opt/aula-libre/aula.conf ]; then
+    domain=$(awk -F= '/^DOMAIN=/{gsub(/["'\''[:space:]]/,"",$2); print tolower($2); exit}' /opt/aula-libre/aula.conf)
+fi
+if [ -z "${domain}" ] && [ -r /etc/samba/smb.conf ]; then
+    domain=$(awk -F= '/^[[:space:]]*realm[[:space:]]*=/{gsub(/[[:space:]]/,"",$2); print tolower($2); exit}' /etc/samba/smb.conf)
+fi
+if [ -z "${domain}" ]; then
+    logger "[dyndns] Error crítico: no se pudo determinar el dominio DNS."
+    exit 1
+fi
 REALM="${domain^^}"
-export KRB5CCNAME="/tmp/dhcp-dyndns.cc"
+export KRB5CCNAME="/tmp/dhcp-dyndns-$(id -u).cc"
 SETPRINCIPAL="dhcpduser@${REALM}"
 
 [[ -z "${ip}" ]] && exit 1
@@ -70,9 +84,17 @@ case "${action}" in
         mapfile -t A_REC < <($SAMBATOOL dns query "${Server}" "${domain}" "${name}" A "$KTYPE" 2>/dev/null | grep 'A:' | awk '{print $2}')
         if [ "${#A_REC[@]}" -eq 0 ]; then
             $SAMBATOOL dns add "${Server}" "${domain}" "${name}" A "${ip}" "$KTYPE"
-        elif [ "${#A_REC[@]}" -eq 1 ]; then
-            if [ "${A_REC[*]}" != "${ip}" ]; then
-                $SAMBATOOL dns delete "${Server}" "${domain}" "${name}" A "${A_REC[*]}" "$KTYPE"
+        else
+            # Limpiar registros A desactualizados o duplicados y dejar solo la IP actual
+            HAS_CUR=0
+            for old_ip in "${A_REC[@]}"; do
+                if [ "$old_ip" = "${ip}" ]; then
+                    HAS_CUR=1
+                else
+                    $SAMBATOOL dns delete "${Server}" "${domain}" "${name}" A "${old_ip}" "$KTYPE" 2>/dev/null || true
+                fi
+            done
+            if [ "$HAS_CUR" -eq 0 ]; then
                 $SAMBATOOL dns add "${Server}" "${domain}" "${name}" A "${ip}" "$KTYPE"
             fi
         fi

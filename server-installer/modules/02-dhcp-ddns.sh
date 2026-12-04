@@ -112,7 +112,7 @@ EOF_DEF_DHCP
         cat << 'EOF_AA' > /etc/apparmor.d/local/usr.sbin.dhcpd
 /usr/local/bin/dhcp-dyndns.sh rix,
 /etc/dhcpduser.keytab r,
-/tmp/dhcp-dyndns.cc rwk,
+/tmp/dhcp-dyndns*.cc rwk,
 /usr/bin/samba-tool rix,
 /usr/bin/wbinfo rix,
 /usr/bin/kinit rix,
