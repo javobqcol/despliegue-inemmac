@@ -898,12 +898,13 @@ EOF_GPO_SVC
 
 cat << 'EOF_GPO_TMR' > /etc/systemd/system/aula-gpo-ad.timer
 [Unit]
-Description=Temporizador de sincronización GPO AD (cada 20 segundos)
+Description=Temporizador de sincronización GPO AD (arranque, login vía PAM y refresco cada 3 min)
 
 [Timer]
 OnBootSec=10s
-OnUnitActiveSec=20s
-AccuracySec=3s
+OnUnitActiveSec=3min
+AccuracySec=15s
+RandomizedDelaySec=20s
 
 [Install]
 WantedBy=timers.target

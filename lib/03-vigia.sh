@@ -82,6 +82,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -183,17 +184,41 @@ def fetch_policy_from_server(cfg: dict, host: str, user: str) -> dict:
         return parsed
 
 
+def format_shell_output(data: dict) -> str:
+    p = data.get("policy") or {}
+    k = p.get("kiosk_restrictions") or {}
+    urls = p.get("allowed_urls") or []
+    lines = [
+        f"MODE_VAL={shlex.quote(str(data.get('mode', 'normal')))}",
+        f"EXEMPT_VAL={'1' if data.get('exempt') else '0'}",
+        f"MUTE_SPK={'1' if data.get('mute_speakers') else '0'}",
+        f"BMODE={shlex.quote(str(p.get('browser_mode', 'open')))}",
+        f"URLS_SIG={shlex.quote(','.join(str(u) for u in urls))}",
+        f"SHELL_OK={'true' if k.get('action/shell_access', True) else 'false'}",
+        f"RUN_OK={'true' if k.get('run_command', True) else 'false'}",
+        f"LOCK_OK={'true' if k.get('action/lock_screen', False) else 'false'}",
+        f"SWITCH_OK={'true' if k.get('action/switch_user', False) else 'false'}",
+        f"WATCH_OK={'1' if data.get('screen_watch', True) else '0'}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
-    if len(sys.argv) not in (2, 3):
+    args = sys.argv[1:]
+    shell_mode = False
+    if args and args[0] == "--shell":
+        shell_mode = True
+        args = args[1:]
+    if len(args) not in (1, 2):
         return 2
     try:
-        uid = int(sys.argv[1])
+        uid = int(args[0])
     except ValueError:
         return 2
     if uid < 10000:
         return 0
 
-    raw_user = sys.argv[2] if len(sys.argv) == 3 else "desconocido"
+    raw_user = args[1] if len(args) == 2 else "desconocido"
     user = raw_user if re.match(r"^[A-Za-z0-9_.-]+$", raw_user) else "desconocido"
     host = socket.gethostname().split(".")[0].upper()
 
@@ -220,7 +245,7 @@ def main() -> int:
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
-            sys.stdout.write(json.dumps(data))
+            sys.stdout.write(format_shell_output(data) if shell_mode else json.dumps(data))
             return 0
 
     if is_user_exempt(user, str(data.get("exempt_group") or "")):
@@ -278,7 +303,7 @@ def main() -> int:
     if Path("/etc/chromium").exists():
         write_json_atomic(CHROMIUM_POLICY, chrome_cfg, gid=0, mode=0o644)
 
-    sys.stdout.write(json.dumps(data))
+    sys.stdout.write(format_shell_output(data) if shell_mode else json.dumps(data))
     return 0
 
 
@@ -353,44 +378,52 @@ if [ "$NOW" -lt "$BACKOFF_UNTIL" ]; then
 fi
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$CUR_UID}"
-for p in $(pgrep -u "$CUR_UID" -f "plasmashell|kwin_wayland|Xwayland" 2>/dev/null); do
-    if [ -r "/proc/$p/environ" ]; then
-        while IFS= read -r -d '' kv; do
-            case "$kv" in
-                DBUS_SESSION_BUS_ADDRESS=*|WAYLAND_DISPLAY=*|DISPLAY=*|XAUTHORITY=*|XDG_SESSION_TYPE=*)
-                    export "$kv"
-                    ;;
-            esac
-        done < "/proc/$p/environ"
-    fi
-done
-
-XW_ARGS=$(ps -u "$CUR_UID" -o args= 2>/dev/null | grep -m1 '[X]wayland' || true)
-if [ -z "${DISPLAY:-}" ] && [ -n "$XW_ARGS" ]; then
-    XW_DISP=$(printf '%s\n' "$XW_ARGS" | grep -oE ':[0-9]+' | head -n1 || true)
-    [ -n "$XW_DISP" ] && export DISPLAY="$XW_DISP"
-fi
-if [ -z "${XAUTHORITY:-}" ] && [ -n "$XW_ARGS" ]; then
-    XW_AUTH=$(printf '%s\n' "$XW_ARGS" | sed -n 's/.*-auth \([^ ]*\).*/\1/p' | head -n1 || true)
-    [ -n "$XW_AUTH" ] && export XAUTHORITY="$XW_AUTH"
-fi
-[ -z "${XAUTHORITY:-}" ] && {
-    XAUTH_DETECT=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -name "xauth_*" 2>/dev/null | head -n1 || true)
-    [ -n "$XAUTH_DETECT" ] && export XAUTHORITY="$XAUTH_DETECT"
-}
-[ -z "${DISPLAY:-}" ] && export DISPLAY=":1"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 
-RESP=$(sudo -n /usr/local/bin/aula-vigia-sync.py "$CUR_UID" "$CUR_USER" 2>/dev/null || true)
+load_gui_env() {
+    [ "${GUI_ENV_LOADED:-0}" = "1" ] && return 0
+    GUI_ENV_LOADED=1
+    for p in $(pgrep -u "$CUR_UID" -f "plasmashell|kwin_wayland|Xwayland" 2>/dev/null); do
+        if [ -r "/proc/$p/environ" ]; then
+            while IFS= read -r -d '' kv; do
+                case "$kv" in
+                    DBUS_SESSION_BUS_ADDRESS=*|WAYLAND_DISPLAY=*|DISPLAY=*|XAUTHORITY=*|XDG_SESSION_TYPE=*)
+                        export "$kv"
+                        ;;
+                esac
+            done < "/proc/$p/environ"
+        fi
+    done
 
-if [ -z "$RESP" ]; then
+    XW_ARGS=$(ps -u "$CUR_UID" -o args= 2>/dev/null | grep -m1 '[X]wayland' || true)
+    if [ -z "${DISPLAY:-}" ] && [ -n "$XW_ARGS" ]; then
+        XW_DISP=$(printf '%s\n' "$XW_ARGS" | grep -oE ':[0-9]+' | head -n1 || true)
+        [ -n "$XW_DISP" ] && export DISPLAY="$XW_DISP"
+    fi
+    if [ -z "${XAUTHORITY:-}" ] && [ -n "$XW_ARGS" ]; then
+        XW_AUTH=$(printf '%s\n' "$XW_ARGS" | sed -n 's/.*-auth \([^ ]*\).*/\1/p' | head -n1 || true)
+        [ -n "$XW_AUTH" ] && export XAUTHORITY="$XW_AUTH"
+    fi
+    [ -z "${XAUTHORITY:-}" ] && {
+        XAUTH_DETECT=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -name "xauth_*" 2>/dev/null | head -n1 || true)
+        [ -n "$XAUTH_DETECT" ] && export XAUTHORITY="$XAUTH_DETECT"
+    }
+    [ -z "${DISPLAY:-}" ] && export DISPLAY=":1"
+}
+
+# Una sola llamada a python3 cada 5s (en vez de 4) — gran ahorro de CPU en Celeron
+RESP_ENV=$(sudo -n /usr/local/bin/aula-vigia-sync.py --shell "$CUR_UID" "$CUR_USER" 2>/dev/null || true)
+
+if [ -z "$RESP_ENV" ]; then
     printf '%s' "$((NOW + BACKOFF_SEC))" > "$BACKOFF_UNTIL_FILE"
     exit 0
 fi
 rm -f "$BACKOFF_UNTIL_FILE"
 
-MODE_VAL=$(printf '%s' "$RESP" | python3 -c 'import sys, json; print(json.load(sys.stdin).get("mode","normal"))' 2>/dev/null || echo "normal")
-EXEMPT_VAL=$(printf '%s' "$RESP" | python3 -c 'import sys, json; print("1" if json.load(sys.stdin).get("exempt") else "0")' 2>/dev/null || echo "0")
+MODE_VAL="normal"; EXEMPT_VAL="0"; MUTE_SPK="0"; BMODE="open"; URLS_SIG=""
+SHELL_OK="true"; RUN_OK="true"; LOCK_OK="false"; SWITCH_OK="false"; WATCH_OK="1"
+eval "$RESP_ENV"
+
 if [ "$EXEMPT_VAL" = "1" ]; then
     OVL_PID_FILE="/tmp/vigia_attention_${CUR_UID}.pid"
     if [ -f "$OVL_PID_FILE" ]; then
@@ -402,22 +435,6 @@ if [ "$EXEMPT_VAL" = "1" ]; then
 fi
 ATTN_LOCK="0"
 [ "$MODE_VAL" = "attention" ] && ATTN_LOCK="1"
-
-eval "$(printf '%s' "$RESP" | python3 -c '
-import sys, json, shlex
-d = json.load(sys.stdin)
-p = d.get("policy") or {}
-k = p.get("kiosk_restrictions") or {}
-urls = p.get("allowed_urls") or []
-print("MUTE_SPK=" + ("1" if d.get("mute_speakers") else "0"))
-print("BMODE=" + shlex.quote(str(p.get("browser_mode", "open"))))
-print("URLS_SIG=" + shlex.quote(",".join(str(u) for u in urls)))
-print("SHELL_OK=" + ("true" if k.get("action/shell_access", True) else "false"))
-print("RUN_OK=" + ("true" if k.get("run_command", True) else "false"))
-print("LOCK_OK=" + ("true" if k.get("action/lock_screen", False) else "false"))
-print("SWITCH_OK=" + ("true" if k.get("action/switch_user", False) else "false"))
-print("WATCH_OK=" + ("1" if d.get("screen_watch", True) else "0"))
-' 2>/dev/null || echo 'MUTE_SPK=0; BMODE=open; URLS_SIG=; SHELL_OK=true; RUN_OK=true; LOCK_OK=false; SWITCH_OK=false; WATCH_OK=1')"
 
 STATE_SIG="${SHELL_OK}_${RUN_OK}_${LOCK_OK}_${SWITCH_OK}_${MUTE_SPK}_${BMODE}_${URLS_SIG}"
 SIG_FILE="/tmp/aula_sig_${CUR_UID}"
@@ -453,6 +470,7 @@ fi
 OVL_PID_FILE="/tmp/vigia_attention_${CUR_UID}.pid"
 if [ "$ATTN_LOCK" = "1" ]; then
     if ! { [ -f "$OVL_PID_FILE" ] && kill -0 "$(cat "$OVL_PID_FILE" 2>/dev/null)" 2>/dev/null; }; then
+        load_gui_env
         cp -f /etc/xdg/kwinrulesrc "$HOME/.config/kwinrulesrc" 2>/dev/null || true
         busctl --user call org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
         PY_CODE='
@@ -496,6 +514,7 @@ if [ $((NOW - LAST)) -lt "$SCREEN_INTERVAL" ]; then
     exit 0
 fi
 printf '%s' "$NOW" > "$STAMP_FILE"
+load_gui_env
 
 TMP="/tmp/vigia_${CUR_USER}_${CUR_UID}.jpg"
 rm -f "$TMP"

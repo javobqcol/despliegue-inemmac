@@ -26,11 +26,30 @@ localectl set-keymap "$KEYMAP_CONSOLE" 2>/dev/null || true
 localectl set-x11-keymap "$KEYMAP_X11" 2>/dev/null || true
 localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 
-pacman -S --noconfirm --needed sddm sddm-kcm avahi nss-mdns >/dev/null
+pacman -S --noconfirm --needed sddm sddm-kcm avahi nss-mdns earlyoom >/dev/null
 if [ -f /etc/nsswitch.conf ] && ! grep -qE '^hosts:.*mdns(_minimal|4_minimal)' /etc/nsswitch.conf; then
     sed -i -E 's/^hosts:[[:space:]]*mymachines[[:space:]]+/hosts: mymachines mdns_minimal [NOTFOUND=return] /; t; s/^hosts:[[:space:]]*files[[:space:]]+/hosts: files mdns_minimal [NOTFOUND=return] /' /etc/nsswitch.conf
 fi
 systemctl enable --now avahi-daemon.service 2>/dev/null || true
+
+# Optimización de memoria para portátiles de 4 GB RAM con ZRAM + swap de respaldo en HDD
+cat << 'EOF_ZRAM_SYSCTL' > /etc/sysctl.d/99-aula-zram.conf
+# Evitar leer 8 páginas por consulta en ZRAM (ahorra CPU en Celeron)
+vm.page-cluster = 0
+# Aprovechar ZRAM con agilidad sin abusar del swap en disco mecánico
+vm.swappiness = 80
+# Reclamo de memoria más fluido sin micro-congelamientos
+vm.watermark_boost_factor = 0
+vm.watermark_scale_factor = 125
+EOF_ZRAM_SYSCTL
+sysctl --system >/dev/null 2>&1 || true
+
+# Protección anti-congelamiento: mata pestañas pesadas de navegador antes de saturar el disco
+mkdir -p /etc/default
+cat << 'EOF_EARLYOOM' > /etc/default/earlyoom
+EARLYOOM_ARGS="-r 60 -m 5 -s 10 --avoid '(^|/)(systemd|sshd|sssd|plasmashell|kwin_wayland|sddm|aula-vigia)' --prefer '(^|/)(chrome|chromium|firefox)'"
+EOF_EARLYOOM
+systemctl enable --now earlyoom.service 2>/dev/null || true
 
 THEME_DIR="/usr/share/sddm/themes/${SDDM_THEME_ID}"
 BG_DIR="/usr/local/share/backgrounds"
