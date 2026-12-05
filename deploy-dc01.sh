@@ -26,6 +26,11 @@ REQUIRED_TPLS=(
     "cockpit/aula-gpo/style.css"
     "cockpit/aula-gpo/app.js"
     "cockpit/aula-gpo/backend.py"
+    "cockpit/aula-ad/index.html"
+    "cockpit/aula-ad/style.css"
+    "cockpit/aula-ad/app.js"
+    "cockpit/aula-ad/manifest.json"
+    "cockpit/aula-ad/backend.py"
     "cockpit/aula-wifi-tls/index.html"
     "cockpit/aula-wifi-tls/style.css"
     "cockpit/aula-wifi-tls/app.js"
@@ -63,11 +68,13 @@ mkdir -p \
     "${STAGE}/opt/aula-libre/server" \
     "${STAGE}/usr/share/cockpit/aula-vigia" \
     "${STAGE}/usr/share/cockpit/aula-gpo" \
+    "${STAGE}/usr/share/cockpit/aula-ad" \
     "${STAGE}/usr/share/cockpit/aula-wifi-tls"
 
 cp "${SRC_TPL}/vigia-server.py" "${STAGE}/opt/aula-libre/server/"
 cp "${SRC_TPL}/cockpit/aula-vigia/"{index.html,style.css,app.js,poweroff-auth.py} "${STAGE}/usr/share/cockpit/aula-vigia/"
 cp "${SRC_TPL}/cockpit/aula-gpo/"{index.html,style.css,app.js,backend.py} "${STAGE}/usr/share/cockpit/aula-gpo/"
+cp "${SRC_TPL}/cockpit/aula-ad/"{index.html,style.css,app.js,manifest.json,backend.py} "${STAGE}/usr/share/cockpit/aula-ad/"
 cp "${SRC_TPL}/cockpit/aula-wifi-tls/"{index.html,style.css,app.js,manifest.json,backend.py} "${STAGE}/usr/share/cockpit/aula-wifi-tls/"
 
 cat <<EOF_REMOTE > "$TMP_SH"
@@ -87,7 +94,7 @@ tar -czf "\$BK" --ignore-failed-read \
     /usr/local/share/cockpit/aula-gpo 2>/dev/null || true
 
 echo "[SERVER] Limpiando copias antiguas en /usr/local/share/cockpit..."
-rm -rf /usr/local/share/cockpit/aula-vigia /usr/local/share/cockpit/aula-gpo
+rm -rf /usr/local/share/cockpit/aula-vigia /usr/local/share/cockpit/aula-gpo /usr/local/share/cockpit/aula-ad
 
 echo "[SERVER] Instalando archivos actualizados..."
 if command -v freeradius >/dev/null 2>&1; then
@@ -108,12 +115,18 @@ chown root:root \
     /usr/share/cockpit/aula-gpo/index.html \
     /usr/share/cockpit/aula-gpo/style.css \
     /usr/share/cockpit/aula-gpo/app.js \
-    /usr/share/cockpit/aula-gpo/backend.py
+    /usr/share/cockpit/aula-gpo/backend.py \
+    /usr/share/cockpit/aula-ad/index.html \
+    /usr/share/cockpit/aula-ad/style.css \
+    /usr/share/cockpit/aula-ad/app.js \
+    /usr/share/cockpit/aula-ad/manifest.json \
+    /usr/share/cockpit/aula-ad/backend.py
 
 chmod 0755 \
     /opt/aula-libre/server/vigia-server.py \
     /usr/share/cockpit/aula-vigia/poweroff-auth.py \
-    /usr/share/cockpit/aula-gpo/backend.py
+    /usr/share/cockpit/aula-gpo/backend.py \
+    /usr/share/cockpit/aula-ad/backend.py
 
 chmod 0644 \
     /usr/share/cockpit/aula-vigia/index.html \
@@ -121,7 +134,11 @@ chmod 0644 \
     /usr/share/cockpit/aula-vigia/app.js \
     /usr/share/cockpit/aula-gpo/index.html \
     /usr/share/cockpit/aula-gpo/style.css \
-    /usr/share/cockpit/aula-gpo/app.js
+    /usr/share/cockpit/aula-gpo/app.js \
+    /usr/share/cockpit/aula-ad/index.html \
+    /usr/share/cockpit/aula-ad/style.css \
+    /usr/share/cockpit/aula-ad/app.js \
+    /usr/share/cockpit/aula-ad/manifest.json
 
 echo "[SERVER] Reiniciando aula-vigia.service..."
 systemctl restart aula-vigia.service

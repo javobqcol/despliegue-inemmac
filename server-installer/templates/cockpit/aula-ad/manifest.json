@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "requires": {
+    "cockpit": "215"
+  },
+  "menu": {
+    "aula-ad": {
+      "label": "Directorio AD",
+      "path": "index.html",
+      "order": 22
+    }
+  }
+}

@@ -17,7 +17,8 @@ run_mod_03_cockpit_aula() {
         /etc/aula-vigia \
         /var/lib/aula-libre/inventory \
         /usr/share/cockpit/aula-vigia \
-        /usr/share/cockpit/aula-gpo
+        /usr/share/cockpit/aula-gpo \
+        /usr/share/cockpit/aula-ad
     chmod 0750 /etc/aula-vigia
 
     # Generar token API compartido si el usuario optó por activar autenticación estricta (o conservar existente)
@@ -68,16 +69,18 @@ EOF_CONF
     mountpoint -q /opt/aula-libre/data/screens || mount /opt/aula-libre/data/screens
     ui_ok "Capturas en vivo montadas en RAM (tmpfs 32M)"
 
-    ui_step "Instalando plugins de Cockpit (Aula Vigía v2 + Políticas AD GPO)"
-    rm -rf /usr/local/share/cockpit/aula-vigia /usr/local/share/cockpit/aula-gpo
+    ui_step "Instalando plugins de Cockpit (Aula Vigía v2 + Directorio AD + Políticas AD GPO)"
+    rm -rf /usr/local/share/cockpit/aula-vigia /usr/local/share/cockpit/aula-gpo /usr/local/share/cockpit/aula-ad
 
     local f
     for f in index.html style.css app.js manifest.json; do
         install -m 0644 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-vigia/${f}" "/usr/share/cockpit/aula-vigia/${f}"
         install -m 0644 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-gpo/${f}" "/usr/share/cockpit/aula-gpo/${f}"
+        install -m 0644 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-ad/${f}" "/usr/share/cockpit/aula-ad/${f}"
     done
     install -m 0755 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-vigia/poweroff-auth.py" /usr/share/cockpit/aula-vigia/poweroff-auth.py
     install -m 0755 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-gpo/backend.py" /usr/share/cockpit/aula-gpo/backend.py
+    install -m 0755 -o root -g root "${TEMPLATES_DIR}/cockpit/aula-ad/backend.py" /usr/share/cockpit/aula-ad/backend.py
     ui_ok "Plugins de Cockpit instalados en /usr/share/cockpit/"
 
     ui_run "Activando cockpit.socket y aula-vigia.service" \

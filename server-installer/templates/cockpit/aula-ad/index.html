@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Directorio AD — Aula Libre</title>
+  <script src="../base1/cockpit.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <h1>Directorio Active Directory</h1>
+      <span id="domain_badge" class="badge">Cargando...</span>
+      <span id="samba_badge" class="badge">Samba AD</span>
+    </div>
+    <div class="topbar-right">
+      <button id="btn_policy" class="btn sm" type="button">🔐 Política de claves</button>
+      <button id="btn_refresh" class="btn sm" type="button">↻ Actualizar</button>
+    </div>
+  </header>
+
+  <section id="admin_banner" class="admin-notice is-hidden">
+    <p><strong>🔒 Acceso administrativo requerido:</strong> activa el botón <em>"Acceso administrativo"</em> (o <em>"Turn on administrative access"</em>) en la barra superior de Cockpit para administrar usuarios, grupos y OUs de Active Directory.</p>
+    <button id="btn_retry_admin" class="btn primary sm" type="button">Reintentar</button>
+  </section>
+
+  <main id="main_content" class="layout is-hidden">
+    <div id="policy_bar" class="policy-bar"></div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="users" type="button">👤 Usuarios <span id="cnt_users" class="tab-cnt">0</span></button>
+      <button class="tab" data-tab="bulk" type="button">📥 Importar en lote</button>
+      <button class="tab" data-tab="groups" type="button">👥 Grupos <span id="cnt_groups" class="tab-cnt">0</span></button>
+      <button class="tab" data-tab="ous" type="button">🗂️ OUs <span id="cnt_ous" class="tab-cnt">0</span></button>
+      <button class="tab" data-tab="computers" type="button">💻 Equipos <span id="cnt_computers" class="tab-cnt">0</span></button>
+    </nav>
+
+    <!-- ===================== TAB 1: USUARIOS ===================== -->
+    <section id="tab_users" class="tab-panel active">
+      <div class="card">
+        <div class="toolbar">
+          <input id="u_search" type="search" placeholder="Buscar usuario, nombre o estación (ej. LAB-05)...">
+          <select id="u_filter_ou"><option value="">Todas las OUs</option></select>
+          <select id="u_filter_group"><option value="">Todos los grupos</option></select>
+          <select id="u_filter_status">
+            <option value="">Todos los estados</option>
+            <option value="enabled">Solo activos</option>
+            <option value="disabled">Solo deshabilitados</option>
+            <option value="restricted">Con estación asignada</option>
+            <option value="unrestricted">Sin restricción de PC</option>
+          </select>
+          <button id="btn_new_user" class="btn primary" type="button">+ Nuevo usuario</button>
+        </div>
+
+        <div id="batch_bar" class="batch-bar is-hidden">
+          <span id="batch_count" class="batch-label">0 seleccionados</span>
+          <div class="batch-actions">
+            <button class="btn sm" data-batch="move_ou" type="button">📁 Mover OU</button>
+            <button class="btn sm" data-batch="add_group" type="button">👥 +Grupo</button>
+            <button class="btn sm" data-batch="remove_group" type="button">👥 -Grupo</button>
+            <button class="btn sm" data-batch="set_workstations" type="button">💻 Estación</button>
+            <button class="btn sm" data-batch="reset_password" type="button">🔑 Clave</button>
+            <button class="btn sm" data-batch="enable" type="button">▶ Activar</button>
+            <button class="btn sm" data-batch="disable" type="button">⏸ Deshabilitar</button>
+            <button class="btn sm danger" data-batch="delete" type="button">🗑 Eliminar</button>
+            <button id="btn_clear_sel" class="btn sm" type="button">✕</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="col-chk"><input id="u_check_all" type="checkbox" title="Seleccionar visibles"></th>
+                <th>Usuario / Nombre</th>
+                <th>OU</th>
+                <th>Grupos</th>
+                <th>Estación permitida</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="users_tbody">
+              <tr><td colspan="7" class="empty">Cargando usuarios...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 2: IMPORTAR EN LOTE ===================== -->
+    <section id="tab_bulk" class="tab-panel">
+      <div class="card">
+        <div class="card-head-row">
+          <div>
+            <h2>Creación y actualización en lote (CSV / Excel / LibreOffice Calc)</h2>
+            <p class="hint">Sube un archivo <code>.csv</code> o pega filas copiadas desde Excel. Soporta separadores <code>;</code>, <code>,</code> o tabulación, tildes y columna opcional <code>estacion</code> (ej. <code>LAB-05</code>).</p>
+          </div>
+          <div class="row-actions">
+            <button id="btn_dl_template" class="btn sm" type="button">⬇ Plantilla CSV</button>
+            <label class="btn sm primary file-btn">
+              📂 Cargar archivo CSV
+              <input id="bulk_file" type="file" accept=".csv,.txt,text/csv,text/plain" hidden>
+            </label>
+          </div>
+        </div>
+
+        <textarea id="bulk_text" rows="8" placeholder="usuario;nombre;apellido;clave;ou;grupo;estacion
+j.perez;Juan;Pérez;Estud2026*;Estudiantes;Grado10A;LAB-01
+m.gomez;María;Gómez;;Estudiantes;Grado10A;LAB-02
+;Carlos;Peña;;Estudiantes;Grado10A;LAB-03"></textarea>
+        <p class="hint" style="margin-top:6px;">Tip: si dejas <code>usuario</code> vacío, se genera automáticamente (ej. <code>c.pena</code>). Si dejas <code>clave</code> vacía, usa la clave común o genera una aleatoria segura.</p>
+
+        <div class="form-row" style="margin-top:12px;">
+          <label>OU por defecto
+            <select id="bulk_default_ou"><option value="">CN=Users (por defecto)</option></select>
+          </label>
+          <label>Grupo por defecto (opcional)
+            <select id="bulk_default_group"><option value="">Ninguno adicional</option></select>
+          </label>
+          <label>Modo de contraseña
+            <select id="bulk_pw_mode">
+              <option value="csv_or_common">Del CSV (si falta: común o aleatoria)</option>
+              <option value="common">Usar clave común para todos</option>
+              <option value="random">Generar clave aleatoria segura para cada uno</option>
+            </select>
+          </label>
+          <label>Clave común (opcional)
+            <input id="bulk_common_pw" type="text" placeholder="Ej. Colegio2026*">
+          </label>
+          <label>Si el usuario ya existe
+            <select id="bulk_existing_mode">
+              <option value="skip">Omitir (no tocar)</option>
+              <option value="update">Actualizar OU, grupos y estación</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="checks-row">
+          <label class="chk-inline"><input id="bulk_auto_create" type="checkbox" checked> Crear automáticamente OUs y grupos que no existan</label>
+          <label class="chk-inline"><input id="bulk_no_expiry" type="checkbox" checked> Contraseña sin vencimiento</label>
+          <label class="chk-inline"><input id="bulk_must_change" type="checkbox"> Pedir cambio de clave al primer inicio</label>
+        </div>
+
+        <div class="actions-bar" style="margin-top:12px;">
+          <button id="btn_bulk_preview" class="btn primary" type="button">👁 Vista previa (validar)</button>
+          <button id="btn_bulk_run" class="btn success" type="button" disabled>⚡ Ejecutar importación</button>
+          <button id="btn_bulk_dl_creds" class="btn is-hidden" type="button">⬇ Descargar credenciales creadas (.csv)</button>
+        </div>
+
+        <div id="bulk_summary" class="bulk-summary is-hidden"></div>
+        <div id="bulk_preview_wrap" class="table-wrap is-hidden" style="margin-top:12px;">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Acción</th>
+                <th>Usuario</th>
+                <th>Nombre completo</th>
+                <th>Clave</th>
+                <th>OU</th>
+                <th>Grupos</th>
+                <th>Estación</th>
+                <th>Detalle</th>
+              </tr>
+            </thead>
+            <tbody id="bulk_preview_tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 3: GRUPOS ===================== -->
+    <section id="tab_groups" class="tab-panel">
+      <div class="card">
+        <div class="card-head-row">
+          <h2>Grupos de Active Directory</h2>
+          <label class="chk-inline"><input id="g_show_system" type="checkbox"> Mostrar grupos internos de sistema</label>
+        </div>
+        <div class="form-row">
+          <label>Nombre del nuevo grupo
+            <input id="g_new_name" type="text" placeholder="Ej. Grado10A">
+          </label>
+          <label>OU destino
+            <select id="g_new_ou"></select>
+          </label>
+          <label>Descripción (opcional)
+            <input id="g_new_desc" type="text" placeholder="Estudiantes de décimo A">
+          </label>
+          <div class="form-btn-col">
+            <button id="btn_create_group" class="btn primary" type="button">+ Crear grupo</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Grupo</th>
+                <th>OU</th>
+                <th>Descripción</th>
+                <th>Miembros</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="groups_tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 4: UNIDADES ORGANIZATIVAS ===================== -->
+    <section id="tab_ous" class="tab-panel">
+      <div class="card">
+        <h2>Unidades Organizativas (OUs)</h2>
+        <div class="form-row">
+          <label>Nombre de la nueva OU
+            <input id="ou_new_name" type="text" placeholder="Ej. Estudiantes o 10A">
+          </label>
+          <label>Dentro de (OU padre)
+            <select id="ou_new_parent"><option value="">Raíz del dominio</option></select>
+          </label>
+          <label>Descripción (opcional)
+            <input id="ou_new_desc" type="text" placeholder="Descripción opcional">
+          </label>
+          <div class="form-btn-col">
+            <button id="btn_create_ou" class="btn primary" type="button">+ Crear OU</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Unidad Organizativa</th>
+                <th>Ruta relativa (DN)</th>
+                <th>Objetos</th>
+                <th>Descripción</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="ous_tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== TAB 5: EQUIPOS ===================== -->
+    <section id="tab_computers" class="tab-panel">
+      <div class="card">
+        <div class="card-head-row">
+          <div>
+            <h2>Equipos unidos al dominio</h2>
+            <p class="hint">Mueve estaciones a <code>OU=Computadores_laboratorio</code> (u otra OU) para asignarles Políticas AD (GPO), o elimina equipos dados de baja.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Equipo</th>
+                <th>Nombre DNS</th>
+                <th>OU actual</th>
+                <th>Sistema</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="computers_tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== MODAL GENÉRICO ===================== -->
+  <div id="modal_backdrop" class="modal-backdrop is-hidden">
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3 id="modal_title">Acción</h3>
+        <button id="modal_close" class="btn sm" type="button">✕</button>
+      </div>
+      <div id="modal_body" class="modal-body"></div>
+      <div id="modal_foot" class="modal-foot"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -141,6 +141,7 @@ unset AD_JOIN_PASS
 
 # 7. Configurar /etc/sssd/sssd.conf (idéntico al esquema de producción: UIDs >= 10000, /home/%u, sin FQDN)
 mkdir -p /etc/sssd
+EQ_NETBIOS=$(printf '%s' "${TARGET_EQ}" | cut -d. -f1 | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9_-')
 cat << EOF_SSSD > /etc/sssd/sssd.conf
 [sssd]
 domains = ${DOMAIN}
@@ -160,6 +161,8 @@ use_fully_qualified_names = False
 fallback_homedir = /home/%u
 access_provider = ad
 ad_gpo_access_control = permissive
+# Respetar estación permitida en AD (userWorkstations): vacío = cualquier PC; si tiene valor, exige coincidir con este equipo
+ad_access_filter = (|(!(userWorkstations=*))(userWorkstations=${EQ_NETBIOS})(userWorkstations=*,${EQ_NETBIOS})(userWorkstations=${EQ_NETBIOS},*)(userWorkstations=*,${EQ_NETBIOS},*))
 EOF_SSSD
 chown root:root /etc/sssd/sssd.conf
 chmod 0600 /etc/sssd/sssd.conf

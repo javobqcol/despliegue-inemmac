@@ -984,6 +984,19 @@ RandomizedDelaySec=20s
 WantedBy=timers.target
 EOF_GPO_TMR
 
+# Asegurar filtro SSSD de estación permitida (userWorkstations) en equipos ya unidos al dominio
+if [ -f /etc/sssd/sssd.conf ] && grep -qE '^[[:space:]]*access_provider[[:space:]]*=[[:space:]]*ad' /etc/sssd/sssd.conf && ! grep -qE '^[[:space:]]*ad_access_filter[[:space:]]*=' /etc/sssd/sssd.conf; then
+    EQ_NETBIOS=$(printf '%s' "$EQ_NAME" | cut -d. -f1 | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9_-')
+    if [ -n "$EQ_NETBIOS" ]; then
+        cp -n /etc/sssd/sssd.conf /etc/sssd/sssd.conf.pre-workstation-filter 2>/dev/null || true
+        sed -i -E "/^[[:space:]]*access_provider[[:space:]]*=[[:space:]]*ad/a ad_access_filter = (|(!(userWorkstations=*))(userWorkstations=${EQ_NETBIOS})(userWorkstations=*,${EQ_NETBIOS})(userWorkstations=${EQ_NETBIOS},*)(userWorkstations=*,${EQ_NETBIOS},*))" /etc/sssd/sssd.conf
+        chmod 0600 /etc/sssd/sssd.conf
+        aula_selinux_relabel /etc/sssd/sssd.conf
+        systemctl restart sssd >/dev/null 2>&1 || true
+        echo "[$EQ_NAME] Filtro SSSD userWorkstations activado para ${EQ_NETBIOS}."
+    fi
+fi
+
 aula_selinux_relabel /usr/local/bin/aula-gpo-ad-sync.sh /etc/pam.d/aula-gpo-ad /etc/pam.d/sddm /etc/systemd/system/aula-gpo-ad.service /etc/systemd/system/aula-gpo-ad.timer /etc/xdg/plasma-workspace/env/aula-gpo-xdg.sh
 systemctl daemon-reload
 systemctl enable --now aula-gpo-ad.timer
