@@ -633,7 +633,7 @@ iface ${NET_IFACE} inet static
     dns-search ${DOMAIN}
 EOF_IFUP
         fi
-        ui_run "Aplicando interfaz ${NET_IFACE} (ifupdown)" bash -c "ifdown '${NET_IFACE}' 2>/dev/null || true; pkill -f 'dhclient.*${NET_IFACE}' 2>/dev/null || true; ip addr flush dev '${NET_IFACE}' 2>/dev/null || true; ifup '${NET_IFACE}'"
+        ui_run "Aplicando interfaz ${NET_IFACE} (ifupdown)" bash -c "ifdown '${NET_IFACE}' 2>/dev/null || true; pkill -f '[d]hclient.*${NET_IFACE}' 2>/dev/null || true; ip addr flush dev '${NET_IFACE}' 2>/dev/null || true; ifup --force '${NET_IFACE}'"
     else
         ui_warn "No se detectó NetworkManager, systemd-networkd ni ifupdown; configura ${DC_IP}/${NET_PREFIX} manualmente."
     fi
