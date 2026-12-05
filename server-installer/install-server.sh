@@ -320,7 +320,14 @@ step_2_network() {
         "Consultas externas cuando NO usas Pi-hole. Ejemplos: 1.1.1.1 (Cloudflare), 8.8.8.8 (Google)"
 
     echo ""
-    ui_hint "En una VM con IP por DHCP del hipervisor (VirtualBox/Proxmox) puedes elegir 'N' si solo estás probando."
+    local cur_iface_ip=""
+    cur_iface_ip=$(ip -o -4 addr show dev "$NET_IFACE" 2>/dev/null | awk '{print $4; exit}' || true)
+    if [ -n "$cur_iface_ip" ] && [ "${cur_iface_ip%%/*}" != "$DC_IP" ]; then
+        ui_warn "Atención: ${NET_IFACE} tiene hoy ${cur_iface_ip}, distinto de ${DC_IP}/${NET_PREFIX}."
+        ui_hint "Si respondes 'N' (para no cortar SSH), DHCP quedará preconfigurado para ${SUBNET_ADDR}/${NET_PREFIX} y arrancará cuando asignes ${DC_IP}/${NET_PREFIX}."
+    else
+        ui_hint "En una VM con IP por DHCP del hipervisor (VirtualBox/Proxmox) puedes elegir 'N' si solo estás probando."
+    fi
     if ui_confirm "¿Deseas que el instalador configure esta IP fija (${DC_IP}/${NET_PREFIX}) en ${NET_IFACE}?" "N"; then
         CONFIGURE_STATIC_IP="1"
         ui_warn "Se aplicará la IP fija ${DC_IP}/${NET_PREFIX} al iniciar la instalación (si usas SSH en otra IP, la sesión cambiará)."
@@ -568,7 +575,19 @@ final_health_check() {
             ui_warn "DNS _ldap._tcp.${DOMAIN} aún no respondió (revisa /etc/resolv.conf)"
         fi
     }
-    [ "$MOD_2" = "1" ] && check_svc isc-dhcp-server "Servidor DHCP + DDNS"
+    [ "$MOD_2" = "1" ] && {
+        if systemctl is-active --quiet isc-dhcp-server 2>/dev/null; then
+            ui_ok "Servidor DHCP + DDNS (isc-dhcp-server: activo)"
+        else
+            local cur_dhcp_ips=""
+            cur_dhcp_ips=$(ip -o -4 addr show dev "${NET_IFACE}" 2>/dev/null | awk '{print $4}' | tr '\n' ' ' | sed 's/ $//')
+            if [ -z "$cur_dhcp_ips" ] || ! python3 -c 'import ipaddress,sys; net=ipaddress.ip_network(sys.argv[1],strict=False); sys.exit(0 if any(ipaddress.ip_interface(c).ip in net for c in sys.argv[2:]) else 1)' "${SUBNET_ADDR}/${NET_PREFIX}" $cur_dhcp_ips 2>/dev/null; then
+                ui_warn "Servidor DHCP + DDNS (pendiente: ${NET_IFACE} tiene [${cur_dhcp_ips:-sin IPv4}]; arrancará al pasar a ${DC_IP}/${NET_PREFIX})"
+            else
+                ui_err "Servidor DHCP + DDNS (isc-dhcp-server: INACTIVO — revisa: journalctl -u isc-dhcp-server -n 30)"
+            fi
+        fi
+    }
     [ "$MOD_3" = "1" ] && {
         check_svc cockpit.socket "Cockpit Web (:9090)"
         check_svc aula-vigia.service "Servidor REST Aula Vigía (:${API_PORT})"
@@ -591,7 +610,13 @@ final_health_check() {
     printf '%s\n' "${C_GREEN}╭──────────────────────────────────────────────────────────────────────╮${C_RESET}"
     printf '%s\n' "${C_GREEN}│${C_RESET}  ${C_BOLD}${C_WHITE}✔ INSTALACIÓN DE AULA LIBRE COMPLETADA${C_RESET}                             ${C_GREEN}│${C_RESET}"
     printf '%s\n' "${C_GREEN}╰──────────────────────────────────────────────────────────────────────╯${C_RESET}"
-    ui_box_line "Panel Cockpit" "https://${DC_IP}:9090  (o https://${DC_HOSTNAME}.local:9090)"
+    local cur_live_ip=""
+    cur_live_ip=$(ip -o -4 addr show dev "${NET_IFACE}" 2>/dev/null | awk '{print $4; exit}' | cut -d/ -f1 || true)
+    if [ -n "$cur_live_ip" ] && [ "$cur_live_ip" != "$DC_IP" ]; then
+        ui_box_line "Panel Cockpit" "https://${cur_live_ip}:9090  (o https://${DC_IP}:9090 al aplicar IP fija)"
+    else
+        ui_box_line "Panel Cockpit" "https://${DC_IP}:9090  (o https://${DC_HOSTNAME}.local:9090)"
+    fi
     ui_box_line "API Aula Vigía" "http://${DC_IP}:${API_PORT}"
     ui_box_line "Dominio AD" "${REALM} (Admin: Administrator@${REALM})"
     if [ "$AD_PASS_AUTO" = "1" ] && [ -n "$AD_ADMIN_PASS" ]; then

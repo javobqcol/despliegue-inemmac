@@ -122,6 +122,33 @@ EOF_AA
     fi
 
     ui_run "Validando sintaxis de /etc/dhcp/dhcpd.conf" dhcpd -t -cf /etc/dhcp/dhcpd.conf
-    ui_run "Habilitando y reiniciando isc-dhcp-server" bash -c "systemctl enable isc-dhcp-server && systemctl restart isc-dhcp-server"
-    ui_ok "Módulo 2 completado: DHCP activo en ${NET_IFACE} (${DHCP_START} - ${DHCP_END})"
+    ui_run "Habilitando servicio isc-dhcp-server en el arranque" systemctl enable isc-dhcp-server
+
+    local cur_ips=""
+    cur_ips=$(ip -o -4 addr show dev "${NET_IFACE}" 2>/dev/null | awk '{print $4}' | tr '\n' ' ' | sed 's/ $//')
+    local iface_matches_subnet="0"
+    if [ -n "$cur_ips" ] && python3 - "${SUBNET_ADDR}/${NET_PREFIX}" $cur_ips <<'PYCHK' 2>/dev/null
+import ipaddress, sys
+net = ipaddress.ip_network(sys.argv[1], strict=False)
+for cidr in sys.argv[2:]:
+    if ipaddress.ip_interface(cidr).ip in net:
+        sys.exit(0)
+sys.exit(1)
+PYCHK
+    then
+        iface_matches_subnet="1"
+    fi
+
+    if [ "$iface_matches_subnet" = "1" ]; then
+        if ! ui_run "Reiniciando isc-dhcp-server" systemctl restart isc-dhcp-server; then
+            ui_warn "Últimas líneas del log de isc-dhcp-server:"
+            journalctl -u isc-dhcp-server -n 15 --no-pager 2>/dev/null | sed 's/^/      /' || true
+            return 1
+        fi
+        ui_ok "Módulo 2 completado: DHCP activo en ${NET_IFACE} (${DHCP_START} - ${DHCP_END})"
+    else
+        ui_warn "La interfaz ${NET_IFACE} tiene actualmente [${cur_ips:-sin IPv4}], fuera del segmento ${SUBNET_ADDR}/${NET_PREFIX}."
+        ui_warn "isc-dhcp-server NO puede arrancar hasta que ${NET_IFACE} tenga una IP en ${SUBNET_ADDR}/${NET_PREFIX} (ej. ${DC_IP}/${NET_PREFIX})."
+        ui_info "Configuración validada y servicio habilitado: arrancará automáticamente cuando cambies la IP a ${DC_IP}/${NET_PREFIX} (continuando con el resto de módulos)."
+    fi
 }
