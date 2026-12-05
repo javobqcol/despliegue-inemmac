@@ -191,6 +191,27 @@ EOF_RESOLV
     ui_run "Activando e iniciando servicio samba-ad-dc" systemctl enable --now samba-ad-dc
     sleep 3
 
+    # Aplicar política de contraseñas del dominio (Escolar vs Estricta)
+    if [ "${AD_PWD_PROFILE:-school}" = "strict" ]; then
+        ui_run "Aplicando política de contraseñas Estricta (8+, compleja, 90d, bloqueo 5)" \
+            samba-tool domain passwordsettings set \
+            --complexity=on \
+            --min-pwd-length=8 \
+            --min-pwd-age=1 \
+            --max-pwd-age=90 \
+            --history-length=12 \
+            --account-lockout-threshold=5
+    else
+        ui_run "Aplicando política de contraseñas Escolar (4+, sin complejidad, no vencen, sin bloqueo)" \
+            samba-tool domain passwordsettings set \
+            --complexity=off \
+            --min-pwd-length=4 \
+            --min-pwd-age=0 \
+            --max-pwd-age=0 \
+            --history-length=0 \
+            --account-lockout-threshold=0
+    fi
+
     # Configurar servidor NTP local (Chrony) para Kerberos/AD y clientes DHCP (option ntp-servers)
     ui_step "Configurando servidor NTP Chrony para ${SUBNET_ADDR}/${NET_PREFIX} (y firma MS-SNTP de Samba AD)"
     mkdir -p /etc/chrony/conf.d

@@ -147,8 +147,34 @@ def slugify_token(text):
     return clean
 
 
-def generate_ad_password(length=12):
-    length = max(10, min(int(length), 32))
+SCHOOL_WORDS = [
+    "mesa", "silla", "luna", "nube", "gato", "perro", "casa", "arbol", "libro",
+    "lapiz", "agua", "flor", "tren", "rio", "sol", "mar", "oso", "pato", "pez",
+    "lobo", "puma", "cielo", "fuego", "hoja", "mano", "copa", "vela", "barco",
+    "carro", "reloj", "llave", "pera", "mango", "fresa", "limon", "coco", "miel",
+    "verde", "azul", "rojo", "tigre", "zorro", "panda", "koala", "pluma", "nido",
+]
+
+
+def generate_ad_password(policy=None, length=12):
+    """Genera clave acorde a la política AD: sencilla (palabra+dígitos) si complexity=off, o fuerte si complexity=on."""
+    if isinstance(policy, int):
+        length = policy
+        policy = None
+
+    pol = policy if isinstance(policy, dict) else {}
+    min_len = max(4, int(pol.get("min_length", 7) or 7))
+
+    if pol.get("complexity") == "off":
+        word = secrets.choice(SCHOOL_WORDS)
+        num = str(secrets.randbelow(90) + 10)  # 10..99
+        pw = f"{word}{num}"
+        while len(pw) < min_len:
+            pw += str(secrets.randbelow(10))
+        return pw
+
+    target_len = max(12, min_len, int(length))
+    target_len = min(target_len, 32)
     upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
     lower = "abcdefghijkmnopqrstuvwxyz"
     digits = "23456789"
@@ -159,7 +185,7 @@ def generate_ad_password(length=12):
         secrets.choice(lower),
         secrets.choice(digits),
         secrets.choice(syms),
-    ] + [secrets.choice(all_chars) for _ in range(length - 4)]
+    ] + [secrets.choice(all_chars) for _ in range(target_len - 4)]
     secrets.SystemRandom().shuffle(chars)
     return "".join(chars)
 
@@ -312,6 +338,8 @@ def get_password_policy():
         "max_pwd_age": 42,
         "min_pwd_age": 1,
         "history_length": 24,
+        "lockout_threshold": 0,
+        "profile": "custom",
         "raw": "",
     }
     proc = run_cmd(["samba-tool", "domain", "passwordsettings", "show"])
@@ -338,6 +366,22 @@ def get_password_policy():
             m = re.search(r"(\d+)", line)
             if m:
                 policy["history_length"] = int(m.group(1))
+        elif "account lockout threshold" in low:
+            m = re.search(r"(\d+)", line)
+            if m:
+                policy["lockout_threshold"] = int(m.group(1))
+
+    if (
+        policy["complexity"] == "off"
+        and policy["min_length"] <= 6
+        and policy["max_pwd_age"] == 0
+        and policy["lockout_threshold"] == 0
+    ):
+        policy["profile"] = "school"
+    elif policy["complexity"] == "on" and policy["min_length"] >= 8:
+        policy["profile"] = "strict"
+    else:
+        policy["profile"] = "custom"
     return policy
 
 
@@ -623,7 +667,7 @@ def create_single_user(spec, base_dn, existing_ous, policy, auto_create_missing=
 
     password = spec.get("password") or ""
     if spec.get("auto_password") or not password:
-        password = generate_ad_password(max(12, int(policy.get("min_length", 8))))
+        password = generate_ad_password(policy)
     else:
         pw_err = check_password_against_policy(password, policy)
         if pw_err:
@@ -993,7 +1037,7 @@ def main():
                 fail("Falta el nombre de usuario.")
             pw = payload.get("password") or ""
             if payload.get("auto_password") or not pw:
-                pw = generate_ad_password(max(12, int(state["password_policy"].get("min_length", 8))))
+                pw = generate_ad_password(state["password_policy"])
             else:
                 pw_err = check_password_against_policy(pw, state["password_policy"])
                 if pw_err:
@@ -1151,7 +1195,7 @@ def main():
                     elif op == "reset_password":
                         pw = payload.get("password") or ""
                         if payload.get("auto_password") or not pw:
-                            pw = generate_ad_password(max(12, int(state["password_policy"].get("min_length", 8))))
+                            pw = generate_ad_password(state["password_policy"])
                         else:
                             pw_err = check_password_against_policy(pw, state["password_policy"])
                             if pw_err:
@@ -1254,22 +1298,55 @@ def main():
 
         elif action == "set-password-policy":
             cmd = ["samba-tool", "domain", "passwordsettings", "set"]
-            if "min_length" in payload:
-                ml = max(4, min(int(payload["min_length"]), 24))
-                cmd.append(f"--min-pwd-length={ml}")
-            if "complexity" in payload:
-                cx = "on" if str(payload["complexity"]).lower() in ("on", "true", "1") else "off"
-                cmd.append(f"--complexity={cx}")
-            if "max_pwd_age" in payload:
-                ma = max(0, min(int(payload["max_pwd_age"]), 999))
-                cmd.append(f"--max-pwd-age={ma}")
-            if "min_pwd_age" in payload:
-                mi = max(0, min(int(payload["min_pwd_age"]), 99))
-                cmd.append(f"--min-pwd-age={mi}")
+            preset = (payload.get("preset") or "").strip().lower()
+            if preset == "school":
+                cmd += [
+                    "--complexity=off",
+                    "--min-pwd-length=4",
+                    "--min-pwd-age=0",
+                    "--max-pwd-age=0",
+                    "--history-length=0",
+                    "--account-lockout-threshold=0",
+                ]
+            elif preset == "strict":
+                cmd += [
+                    "--complexity=on",
+                    "--min-pwd-length=8",
+                    "--min-pwd-age=1",
+                    "--max-pwd-age=90",
+                    "--history-length=12",
+                    "--account-lockout-threshold=5",
+                ]
+            else:
+                if "min_length" in payload:
+                    ml = max(1, min(int(payload["min_length"]), 24))
+                    cmd.append(f"--min-pwd-length={ml}")
+                if "complexity" in payload:
+                    cx = "on" if str(payload["complexity"]).lower() in ("on", "true", "1") else "off"
+                    cmd.append(f"--complexity={cx}")
+                if "max_pwd_age" in payload:
+                    ma = max(0, min(int(payload["max_pwd_age"]), 999))
+                    cmd.append(f"--max-pwd-age={ma}")
+                if "min_pwd_age" in payload:
+                    mi = max(0, min(int(payload["min_pwd_age"]), 99))
+                    cmd.append(f"--min-pwd-age={mi}")
+                if "history_length" in payload:
+                    hl = max(0, min(int(payload["history_length"]), 24))
+                    cmd.append(f"--history-length={hl}")
+                if "lockout_threshold" in payload:
+                    lt = max(0, min(int(payload["lockout_threshold"]), 999))
+                    cmd.append(f"--account-lockout-threshold={lt}")
             if len(cmd) <= 4:
                 fail("No se indicaron parámetros de política.")
             run_cmd(cmd, check=True)
-            ok({"password_policy": get_password_policy(), "message": "Política de contraseñas del dominio actualizada."})
+            msg = (
+                "Perfil Escolar aplicado (mín. 4, sin complejidad, no vencen, sin bloqueo)."
+                if preset == "school"
+                else "Perfil Estricto aplicado (mín. 8, complejidad activa, 90 días, bloqueo 5 intentos)."
+                if preset == "strict"
+                else "Política de contraseñas del dominio actualizada."
+            )
+            ok({"password_policy": get_password_policy(), "message": msg})
 
         else:
             fail(f"Acción no reconocida: {action}")

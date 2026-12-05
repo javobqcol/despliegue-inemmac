@@ -83,6 +83,7 @@ REALM="${DOMAIN^^}"
 WORKGROUP="${WORKGROUP:-}"
 AD_ADMIN_PASS="${AD_ADMIN_PASS:-}"
 AD_PASS_AUTO="0"
+AD_PWD_PROFILE="${AD_PWD_PROFILE:-school}"
 
 NET_MODE="${NET_MODE:-single}"
 WAN_IFACE="${WAN_IFACE:-}"
@@ -265,6 +266,24 @@ step_1_identity() {
         fi
     else
         ui_info "Ya existe un dominio en /var/lib/samba/private/sam.ldb (se conservará sin borrar usuarios)."
+    fi
+
+    # Perfil de política de contraseñas del dominio (Escolar vs Estricta)
+    echo ""
+    ui_info "Política de contraseñas para las cuentas de usuario del dominio:"
+    printf '    %s[1]%s Escolar / Aula          %s(Recomendado: mín. 4 caracteres, palabras sencillas sin símbolos, nunca vencen, sin bloqueo)%s\n' "${C_CYAN}" "${C_RESET}" "${C_GRAY}" "${C_RESET}"
+    printf '    %s[2]%s Estricta / Corporativa  %s(mín. 8 caracteres, complejidad obligatoria, vencen cada 90 días, bloqueo tras 5 intentos)%s\n' "${C_CYAN}" "${C_RESET}" "${C_GRAY}" "${C_RESET}"
+    local pwd_prof_default="1"
+    [ "$AD_PWD_PROFILE" = "strict" ] && pwd_prof_default="2"
+    local pwd_prof_opt=""
+    ui_ask pwd_prof_opt "Perfil de contraseñas (1 o 2)" "$pwd_prof_default"
+    if [ "$pwd_prof_opt" = "2" ]; then
+        AD_PWD_PROFILE="strict"
+        ui_ok "Política seleccionada: Estricta / Corporativa (8+ caracteres, complejidad activa, 90 días, bloqueo 5 intentos)"
+    else
+        AD_PWD_PROFILE="school"
+        ui_ok "Política seleccionada: Escolar / Aula (4+ caracteres, sin complejidad, no vencen, sin bloqueo)"
+        ui_hint "Nota: Administrator mantiene siempre clave fuerte; podrás ajustar esta política luego en Cockpit → Directorio AD."
     fi
 }
 
@@ -716,6 +735,7 @@ step_5_review_and_confirm() {
         ui_box_line "Institución" "${SCHOOL_NAME}"
         ui_box_line "Servidor FQDN" "${DC_HOSTNAME}.${DOMAIN}"
         ui_box_line "Dominio AD" "${REALM} (Workgroup: ${WORKGROUP})"
+        ui_box_line "Política claves" "$([ "$AD_PWD_PROFILE" = "strict" ] && echo "Estricta (8+, compleja, 90d, bloqueo 5 intentos)" || echo "Escolar (4+, sencilla sin símbolos, no vencen, sin bloqueo)")"
         if [ "$NET_MODE" = "dual" ]; then
             ui_box_line "Modo de red" "2 tarjetas: WAN=${WAN_IFACE} (intacta) + LAN=${NET_IFACE} (NAT)"
             ui_box_line "Red LAN aula" "${NET_IFACE} → ${DC_IP}/${NET_PREFIX} (GW clientes: ${GATEWAY})"
@@ -857,7 +877,7 @@ step_3_lab
 step_4_modules
 step_5_review_and_confirm
 
-export DC_HOSTNAME DOMAIN REALM WORKGROUP AD_ADMIN_PASS NET_MODE WAN_IFACE NET_IFACE SERVER_CIDR DC_IP NET_PREFIX \
+export DC_HOSTNAME DOMAIN REALM WORKGROUP AD_ADMIN_PASS AD_PWD_PROFILE NET_MODE WAN_IFACE NET_IFACE SERVER_CIDR DC_IP NET_PREFIX \
        SUBNET_ADDR NETMASK BROADCAST_ADDR REV_ZONE GATEWAY DHCP_START DHCP_END \
        DNS_FORWARDER SCHOOL_NAME HOST_PREFIX TOTAL_PCS EXEMPT_GROUP ADMIN_USER API_PORT \
        ENABLE_API_TOKEN PACMAN_CACHE_PORT

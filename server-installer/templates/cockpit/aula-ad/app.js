@@ -129,12 +129,19 @@ function renderAll() {
 
   const pp = state.password_policy || {};
   const maxAgeTxt = Number(pp.max_pwd_age) === 0 ? "No vencen" : `${pp.max_pwd_age} días`;
+  const lockTxt = Number(pp.lockout_threshold || 0) === 0 ? "Sin bloqueo" : `${pp.lockout_threshold} intentos`;
+  const profBadge = pp.profile === "school"
+    ? `<span class="badge ok">🎒 Perfil Escolar</span>`
+    : pp.profile === "strict"
+      ? `<span class="badge warn">🏢 Perfil Estricto</span>`
+      : `<span class="badge">⚙️ Personalizada</span>`;
   document.getElementById("policy_bar").innerHTML = `
-    <span>🔐 <strong>Política de contraseñas AD:</strong></span>
-    <span>Mínimo <strong>${esc(pp.min_length)}</strong> caracteres</span>
-    <span>Complejidad: <strong>${pp.complexity === "on" ? "Activa (Mayús/Minús/Núm/Símb)" : "Desactivada"}</strong></span>
-    <span>Vigencia máxima: <strong>${esc(maxAgeTxt)}</strong></span>
-    <span class="hint">• Los usuarios con estación asignada (<code>userWorkstations</code>) solo pueden iniciar sesión en ese equipo.</span>
+    <span>🔐 <strong>Política AD:</strong></span>
+    ${profBadge}
+    <span>Mín. <strong>${esc(pp.min_length)}</strong> car.</span>
+    <span>Complejidad: <strong>${pp.complexity === "on" ? "Activa" : "Desactivada (sencillas)"}</strong></span>
+    <span>Vigencia: <strong>${esc(maxAgeTxt)}</strong></span>
+    <span>Bloqueo: <strong>${esc(lockTxt)}</strong></span>
   `;
 
   document.getElementById("cnt_users").textContent = String((state.users || []).length);
@@ -363,9 +370,10 @@ function openUserModal(user = null) {
     ${isEdit ? "" : `
       <div class="form-row">
         <label>Contraseña inicial
-          <input id="m_pw" type="password" placeholder="Déjala vacía para generar una segura">
+          <input id="m_pw" type="password" placeholder="${state?.password_policy?.complexity === "off" ? "Ej. mesa o luna24 (vacía = generar fácil)" : "Déjala vacía para generar una segura"}">
         </label>
         <div class="checks-row" style="align-items:center;">
+          <label class="chk-inline"><input id="m_show_pw" type="checkbox"> Mostrar</label>
           <label class="chk-inline"><input id="m_auto_pw" type="checkbox"> Generar aleatoria</label>
           <label class="chk-inline"><input id="m_no_exp" type="checkbox" checked> No vence</label>
           <label class="chk-inline"><input id="m_must_chg" type="checkbox"> Cambiar al entrar</label>
@@ -394,6 +402,12 @@ function openUserModal(user = null) {
      <button class="btn primary" id="m_save" type="button">${isEdit ? "Guardar cambios" : "Crear usuario"}</button>`
   );
   wireChipStyling();
+  const showPwChk = document.getElementById("m_show_pw");
+  if (showPwChk) {
+    showPwChk.addEventListener("change", () => {
+      document.getElementById("m_pw").type = showPwChk.checked ? "text" : "password";
+    });
+  }
 
   document.getElementById("m_cancel").addEventListener("click", closeModal);
   document.getElementById("m_save").addEventListener("click", async () => {
@@ -459,21 +473,26 @@ function openUserModal(user = null) {
 }
 
 function openResetPwdModal(user) {
+  const isSimple = state?.password_policy?.complexity === "off";
   openModal(
     `Resetear contraseña: ${user.username}`,
     `<div class="form-row">
-       <label>Nueva contraseña (déjala vacía para generar aleatoria)
-         <input id="rp_pw" type="password" placeholder="Ej. Estud2026*">
+       <label>Nueva contraseña (déjala vacía para generar ${isSimple ? "una fácil" : "una aleatoria"})
+         <input id="rp_pw" type="password" placeholder="${isSimple ? "Ej. mesa o sol24" : "Ej. Estud2026*"}">
        </label>
      </div>
      <div class="checks-row">
-       <label class="chk-inline"><input id="rp_auto" type="checkbox"> Generar contraseña aleatoria segura</label>
+       <label class="chk-inline"><input id="rp_show" type="checkbox"> Mostrar clave</label>
+       <label class="chk-inline"><input id="rp_auto" type="checkbox"> Generar ${isSimple ? "clave sencilla" : "aleatoria segura"}</label>
        <label class="chk-inline"><input id="rp_no_exp" type="checkbox" checked> No vence</label>
        <label class="chk-inline"><input id="rp_must" type="checkbox"> Pedir cambio al entrar</label>
      </div>`,
     `<button class="btn" id="m_cancel" type="button">Cancelar</button>
      <button class="btn primary" id="rp_save" type="button">Actualizar contraseña</button>`
   );
+  document.getElementById("rp_show").addEventListener("change", e => {
+    document.getElementById("rp_pw").type = e.target.checked ? "text" : "password";
+  });
   document.getElementById("m_cancel").addEventListener("click", closeModal);
   document.getElementById("rp_save").addEventListener("click", async () => {
     const btn = document.getElementById("rp_save");
@@ -988,31 +1007,67 @@ function openPolicyModal() {
   const pp = state?.password_policy || {};
   openModal(
     "Política de contraseñas del dominio AD",
-    `<div class="form-row">
+    `<div class="preset-grid">
+       <button id="pp_preset_school" class="preset-card ${pp.profile === "school" ? "active" : ""}" type="button">
+         <div class="preset-title">🎒 Aplicar perfil Escolar (Recomendado aula)</div>
+         <div class="preset-desc">Mín. 4 caracteres • Palabras sencillas (sin símbolos) • No vencen • Sin historial • Sin bloqueo por intentos</div>
+       </button>
+       <button id="pp_preset_strict" class="preset-card ${pp.profile === "strict" ? "active" : ""}" type="button">
+         <div class="preset-title">🏢 Aplicar perfil Estricto / Corporativo</div>
+         <div class="preset-desc">Mín. 8 caracteres • Complejidad obligatoria • Vencen cada 90 días • Historial 12 • Bloqueo tras 5 intentos</div>
+       </button>
+     </div>
+     <hr class="modal-sep">
+     <div class="form-row">
        <label>Longitud mínima (caracteres)
-         <input id="pp_len" type="number" min="4" max="24" value="${esc(pp.min_length ?? 7)}">
+         <input id="pp_len" type="number" min="4" max="24" value="${esc(pp.min_length ?? 4)}">
        </label>
        <label>Complejidad obligatoria
          <select id="pp_comp">
-           <option value="on" ${pp.complexity === "on" ? "selected" : ""}>Activa (recomendado)</option>
-           <option value="off" ${pp.complexity === "off" ? "selected" : ""}>Desactivada (más fácil para primaria)</option>
+           <option value="off" ${pp.complexity === "off" ? "selected" : ""}>Desactivada (palabras sencillas para aula)</option>
+           <option value="on" ${pp.complexity === "on" ? "selected" : ""}>Activa (Mayús/Minús/Núm/Símb)</option>
          </select>
        </label>
+     </div>
+     <div class="form-row">
        <label>Vigencia máxima (días; 0 = nunca vencen)
-         <input id="pp_max" type="number" min="0" max="999" value="${esc(pp.max_pwd_age ?? 42)}">
+         <input id="pp_max" type="number" min="0" max="999" value="${esc(pp.max_pwd_age ?? 0)}">
+       </label>
+       <label>Bloqueo tras intentos fallidos (0 = sin bloqueo)
+         <input id="pp_lock" type="number" min="0" max="999" value="${esc(pp.lockout_threshold ?? 0)}">
+       </label>
+       <label>Historial de claves (0 = permite repetir)
+         <input id="pp_hist" type="number" min="0" max="24" value="${esc(pp.history_length ?? 0)}">
        </label>
      </div>
-     <p class="hint">En aulas escolares suele ser cómodo poner vigencia máxima en <code>0</code> para que las claves de estudiantes no venzan en mitad del año escolar.</p>`,
+     <p class="hint">En perfil Escolar las cuentas de estudiantes pueden usar claves fáciles (ej. <code>mesa</code> o <code>sol24</code>) y nunca se bloquean ni caducan. Mantén siempre una clave fuerte para <code>Administrator</code> y docentes.</p>`,
     `<button class="btn" id="m_cancel" type="button">Cancelar</button>
-     <button class="btn primary" id="pp_save" type="button">Guardar política</button>`
+     <button class="btn primary" id="pp_save" type="button">Guardar ajustes manuales</button>`
   );
   document.getElementById("m_cancel").addEventListener("click", closeModal);
+
+  const applyPreset = async preset => {
+    try {
+      const res = await callBackend("set-password-policy", { preset });
+      closeModal();
+      showToast(res.message);
+      await loadState();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  document.getElementById("pp_preset_school").addEventListener("click", () => applyPreset("school"));
+  document.getElementById("pp_preset_strict").addEventListener("click", () => applyPreset("strict"));
+
   document.getElementById("pp_save").addEventListener("click", async () => {
     try {
       const res = await callBackend("set-password-policy", {
         min_length: Number(document.getElementById("pp_len").value),
         complexity: document.getElementById("pp_comp").value,
         max_pwd_age: Number(document.getElementById("pp_max").value),
+        min_pwd_age: 0,
+        history_length: Number(document.getElementById("pp_hist").value),
+        lockout_threshold: Number(document.getElementById("pp_lock").value),
       });
       closeModal();
       showToast(res.message);
@@ -1087,9 +1142,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Importación en lote
   document.getElementById("btn_dl_template").addEventListener("click", () => {
+    const samplePw = state?.password_policy?.complexity === "off" ? "mesa24" : "Estud2026*";
     downloadCsv("plantilla-usuarios-aula-libre.csv", [
       ["usuario", "nombre", "apellido", "clave", "ou", "grupo", "estacion"],
-      ["j.perez", "Juan", "Pérez", "Estud2026*", "Estudiantes", "Grado10A", "LAB-01"],
+      ["j.perez", "Juan", "Pérez", samplePw, "Estudiantes", "Grado10A", "LAB-01"],
       ["m.gomez", "María", "Gómez", "", "Estudiantes", "Grado10A", "LAB-02"],
       ["", "Carlos", "Peña", "", "Estudiantes", "Grado10A", "LAB-03"],
     ]);

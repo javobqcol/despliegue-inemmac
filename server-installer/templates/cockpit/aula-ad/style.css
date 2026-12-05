@@ -75,6 +75,13 @@ td.empty { text-align: center; color: #94a3b8; padding: 22px; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid #334155; }
 .modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid #334155; }
+.modal-sep { border: none; border-top: 1px solid #334155; margin: 2px 0; }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.preset-card { text-align: left; background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; color: #e2e8f0; cursor: pointer; display: flex; flex-direction: column; gap: 5px; transition: border-color .15s, background .15s; }
+.preset-card:hover { border-color: #38bdf8; background: #172554; }
+.preset-card.active { border-color: #22c55e; background: #052e16; }
+.preset-title { font-weight: 700; font-size: 0.9rem; }
+.preset-desc { font-size: 0.78rem; color: #94a3b8; line-height: 1.35; }
 .cred-box { background: #052e16; border: 1px solid #22c55e; border-radius: 8px; padding: 12px 14px; color: #dcfce7; font-size: 0.88rem; }
 .cred-box code { font-size: 0.98rem; color: #86efac; }
 .warn-box { background: #451a03; border: 1px solid #d97706; border-radius: 8px; padding: 10px 12px; color: #fde68a; font-size: 0.84rem; }
