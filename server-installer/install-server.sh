@@ -768,6 +768,7 @@ final_health_check() {
 
     [ "$MOD_1" = "1" ] && {
         check_svc samba-ad-dc "Samba Active Directory DC"
+        check_svc chrony "Servidor NTP (reloj AD y clientes DHCP)"
         check_svc avahi-daemon "Avahi mDNS (resolución *.local)"
         if host -t SRV "_ldap._tcp.${DOMAIN}" 127.0.0.1 >/dev/null 2>&1; then
             ui_ok "DNS interno AD resuelve _ldap._tcp.${DOMAIN}"

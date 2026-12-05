@@ -18,12 +18,12 @@ run_mod_01_samba_ad() {
     fi
 
     ui_run "Actualizando lista de paquetes APT" apt-get update
-    ui_run "Instalando Samba AD DC, Winbind, Kerberos, Avahi (mDNS), ZRAM y SMART" \
+    ui_run "Instalando Samba AD DC, Winbind, Kerberos, Chrony NTP, Avahi (mDNS), ZRAM y SMART" \
         apt-get install -y \
         samba samba-dsdb-modules samba-vfs-modules winbind \
         libpam-winbind libnss-winbind krb5-user krb5-config \
         ldb-tools smbclient dnsutils acl attr \
-        avahi-daemon libnss-mdns avahi-utils \
+        chrony avahi-daemon libnss-mdns avahi-utils \
         zram-tools smartmontools
 
     # Asegurar resolución mDNS (*.local) en /etc/nsswitch.conf y activar Avahi
@@ -190,6 +190,23 @@ EOF_RESOLV
 
     ui_run "Activando e iniciando servicio samba-ad-dc" systemctl enable --now samba-ad-dc
     sleep 3
+
+    # Configurar servidor NTP local (Chrony) para Kerberos/AD y clientes DHCP (option ntp-servers)
+    ui_step "Configurando servidor NTP Chrony para ${SUBNET_ADDR}/${NET_PREFIX} (y firma MS-SNTP de Samba AD)"
+    mkdir -p /etc/chrony/conf.d
+    {
+        echo "# Generado por Aula Libre Server Installer"
+        echo "allow ${SUBNET_ADDR}/${NET_PREFIX}"
+        echo "local stratum 10"
+        if [ -d /var/lib/samba/ntp_signd ]; then
+            echo "ntpsigndsocket /var/lib/samba/ntp_signd"
+        fi
+    } > /etc/chrony/conf.d/aula-ntp.conf
+    if [ -d /var/lib/samba/ntp_signd ] && getent group _chrony >/dev/null 2>&1; then
+        chgrp _chrony /var/lib/samba/ntp_signd 2>/dev/null || true
+        chmod 0750 /var/lib/samba/ntp_signd 2>/dev/null || true
+    fi
+    ui_run "Activando e iniciando servidor NTP (chrony)" bash -c "systemctl enable chrony && systemctl restart chrony"
 
     # Crear estructura inicial de OUs y grupo de docentes en AD (idempotente)
     ui_step "Creando Unidades Organizativas base y grupo '${EXEMPT_GROUP}' en Active Directory"
