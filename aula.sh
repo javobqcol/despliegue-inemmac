@@ -83,14 +83,14 @@ ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓]
     "0. Unir equipo al dominio Active Directory (sin AUR/yay)" \
     "1. Aplicar configuración base y rendimiento (SDDM, Avahi, ZRAM zstd, Btrfs, I/O, WoL)" \
     "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
-    "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
-    "4. Sincronizar GPO AD e inventario (Cockpit)" \
-    "5. Instalar clave SSH (ed25519) para conexión rápida" \
-    "6. Sincronizar token de seguridad API (X-Aula-Token)" \
-    "7. Actualizar paquetes del sistema (pacman -Syu)" \
-    "8. Reiniciar equipos seleccionados" \
-    "9. Apagar equipos seleccionados" \
-    "10. Instalar software de aula (Chromium, Firefox ES, LibreOffice, Krita, KolourPaint, Inkscape, GIMP, VLC)" || true)
+    "3. Instalar software de aula (Chromium, Firefox ES, LibreOffice, Krita, KolourPaint, Inkscape, GIMP, VLC)" \
+    "4. Instalar monitor de pantallas en vivo (Aula Vigía)" \
+    "5. Sincronizar GPO AD e inventario (Cockpit)" \
+    "6. Instalar clave SSH (ed25519) para conexión rápida" \
+    "7. Sincronizar token de seguridad API (X-Aula-Token)" \
+    "8. Actualizar paquetes del sistema (pacman -Syu)" \
+    "9. Reiniciar equipos seleccionados" \
+    "10. Apagar equipos seleccionados" || true)
 
 if [ -z "$ACCIONES" ]; then
     gum style --foreground 196 "No seleccionaste ninguna tarea. Saliendo."
@@ -131,8 +131,8 @@ if ! gum confirm "¿Confirmas ejecutar estas tareas en los equipos seleccionados
     exit 0
 fi
 
-# Si eligió sincronizar token API (6.) y no existe ./aula.token localmente, obtenerlo/generarlo desde el servidor
-if grep -q "^6\." <<< "$ACCIONES" && [ ! -s "${SCRIPT_DIR}/aula.token" ]; then
+# Si eligió sincronizar token API y no existe ./aula.token localmente, obtenerlo/generarlo desde el servidor
+if grep -q "X-Aula-Token" <<< "$ACCIONES" && [ ! -s "${SCRIPT_DIR}/aula.token" ]; then
     echo ""
     echo "▶ No se encontró '${SCRIPT_DIR}/aula.token' localmente."
     if gum confirm "¿Deseas obtener (o generar si no existe) /etc/aula-vigia/token desde ${DC_SSH_USER}@${SERVER_IP}?"; then
@@ -234,15 +234,17 @@ EOF_PAC_LOCK
 
 HAS_REMOTE_PAYLOAD=0
 INSTALL_SSH_KEY=0
+POST_POWER_ACTION=""
 while IFS= read -r linea; do
     case "$linea" in
         0.*) payload_ad_join >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         1.*) payload_base >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         2.*) payload_gpo >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        3.*) payload_vigia >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        4.*) payload_gpo_ad >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        5.*) INSTALL_SSH_KEY=1 ;;
-        6.*)
+        3.*) payload_software_aula >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        4.*) payload_vigia >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        5.*) payload_gpo_ad >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        6.*) INSTALL_SSH_KEY=1 ;;
+        7.*)
             cat << 'EOF_TOK_INST' >> "$SCRIPT_FINAL"
 _HSHORT=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
 if [ -f /tmp/aula.token ]; then
@@ -260,12 +262,20 @@ fi
 EOF_TOK_INST
             HAS_REMOTE_PAYLOAD=1
             ;;
-        7.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        8.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        9.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
-        10.*) payload_software_aula >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        8.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        9.*) POST_POWER_ACTION="reboot" ;;
+        10.*) POST_POWER_ACTION="poweroff" ;;
     esac
 done <<< "$ACCIONES"
+
+# Reiniciar o apagar SIEMPRE al final de todas las tareas seleccionadas
+if [ "$POST_POWER_ACTION" = "reboot" ]; then
+    echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"
+    HAS_REMOTE_PAYLOAD=1
+elif [ "$POST_POWER_ACTION" = "poweroff" ]; then
+    echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"
+    HAS_REMOTE_PAYLOAD=1
+fi
 
 EXITOSOS=()
 FALLIDOS=()

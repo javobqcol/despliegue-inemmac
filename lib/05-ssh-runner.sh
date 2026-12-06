@@ -60,14 +60,14 @@ run_on_host() {
     _aula_ssh_base_opts
 
     local -a archivos_scp=()
-    if grep -q "^1\." <<< "$acciones" && [ -f "${files_dir}/sddm-login.jpg" ]; then
+    if grep -qE "^1\.|SDDM" <<< "$acciones" && [ -f "${files_dir}/sddm-login.jpg" ]; then
         archivos_scp+=("${files_dir}/sddm-login.jpg")
     fi
-    if grep -q "^2\." <<< "$acciones" && [ -f "${files_dir}/kde-gpo-sync.py" ]; then
+    if grep -qE "^2\.|políticas KDE" <<< "$acciones" && [ -f "${files_dir}/kde-gpo-sync.py" ]; then
         archivos_scp+=("${files_dir}/kde-gpo-sync.py")
     fi
     local local_token="${SCRIPT_DIR:-.}/aula.token"
-    if grep -qE "^(3|4|6)\." <<< "$acciones" && [ -r "$local_token" ]; then
+    if grep -qE "Aula Vigía|GPO AD|X-Aula-Token" <<< "$acciones" && [ -r "$local_token" ]; then
         archivos_scp+=("$local_token")
     fi
 
