@@ -119,8 +119,18 @@ elif target.exists():
     target.unlink()
 
 lock_rc = udir / "kscreenlockerrc"
-if rules.get("kiosk_lock_screen") is True:
-    lock_rc.write_text("[Daemon]\nAutolock[$i]=false\nLockOnResume[$i]=false\n", encoding="utf-8")
+auto_lock_cfg = rules.get("screen_lock_autolock")
+want_lock = None
+if auto_lock_cfg is True:
+    try:
+        l_min = max(1, min(480, int(rules.get("screen_lock_timeout_minutes") or 10)))
+    except (TypeError, ValueError):
+        l_min = 10
+    want_lock = f"[Daemon]\nAutolock[$i]=true\nTimeout[$i]={l_min}\nLockOnResume[$i]=true\n"
+elif auto_lock_cfg is False or rules.get("kiosk_lock_screen") is True:
+    want_lock = "[Daemon]\nAutolock[$i]=false\nLockOnResume[$i]=false\n"
+if want_lock is not None:
+    lock_rc.write_text(want_lock, encoding="utf-8")
     os.chown(lock_rc, 0, gid)
     os.chmod(lock_rc, 0o640)
 elif lock_rc.exists():
@@ -1059,15 +1069,27 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
 
     lock_rc = udir / "kscreenlockerrc"
     lock_changed = False
-    if rules_dict.get("kiosk_lock_screen") is True:
+    auto_lock_cfg = rules_dict.get("screen_lock_autolock")
+    want_lock = None
+    lock_log = ""
+    if auto_lock_cfg is True:
+        try:
+            l_min = max(1, min(480, int(rules_dict.get("screen_lock_timeout_minutes") or 10)))
+        except (TypeError, ValueError):
+            l_min = 10
+        want_lock = f"[Daemon]\nAutolock[$i]=true\nTimeout[$i]={l_min}\nLockOnResume[$i]=true\n"
+        lock_log = f"Bloqueo automático de pantalla fijado en {l_min} min (kscreenlockerrc) para {username}"
+    elif auto_lock_cfg is False or rules_dict.get("kiosk_lock_screen") is True:
         want_lock = "[Daemon]\nAutolock[$i]=false\nLockOnResume[$i]=false\n"
+        lock_log = f"Bloqueo automático de pantalla desactivado (kscreenlockerrc) para {username}"
+    if want_lock is not None:
         old_lock = lock_rc.read_text(encoding="utf-8", errors="ignore") if lock_rc.is_file() else ""
         if old_lock != want_lock:
             lock_rc.write_text(want_lock, encoding="utf-8")
             os.chown(lock_rc, 0, gid)
             os.chmod(lock_rc, 0o640)
             lock_changed = True
-            print(f"[GPO-AD] Bloqueo automático de pantalla desactivado (kscreenlockerrc) para {username}")
+            print(f"[GPO-AD] {lock_log}")
     elif lock_rc.exists():
         lock_rc.unlink()
         lock_changed = True

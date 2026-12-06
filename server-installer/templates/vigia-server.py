@@ -307,6 +307,8 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                     continue
                 if rk == "scheduled_shutdown_time" and not pol_rules.get("scheduled_shutdown"):
                     continue
+                if rk == "screen_lock_timeout_minutes" and not pol_rules.get("screen_lock_autolock"):
+                    continue
                 if rk == "shared_resources" and isinstance(rv, list):
                     for sr in rv:
                         if not isinstance(sr, dict):

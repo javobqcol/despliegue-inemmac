@@ -67,7 +67,19 @@ const TREE_BY_SCOPE = {
       title: "Sesión, Bloqueo, Limpieza y Consolas TTY",
       open: false,
       items: [
-        { key: "kiosk_lock_screen", code: "lock_screen=false", title: "Impedir bloquear la pantalla (Meta+L)", desc: "Evita que un alumno deje el equipo bloqueado para el siguiente curso" },
+        { key: "kiosk_lock_screen", code: "lock_screen=false", title: "Impedir bloqueo manual de pantalla (Meta+L / Menú)", desc: "Quita el botón Bloquear y anula Meta+L para que un alumno no bloquee el equipo a propósito" },
+        {
+          key: "screen_lock_autolock",
+          code: "kscreenlockerrc:Autolock/Timeout",
+          title: "Bloqueo automático de pantalla por inactividad",
+          desc: "Controla si la sesión se bloquea sola tras un tiempo sin uso (en aulas escolares suele ir desactivado; en docentes u oficinas conviene activar 10-15 min)",
+          trueLabel: "Bloquear automáticamente tras...",
+          falseLabel: "Desactivado (nunca bloquear por tiempo)",
+          numFields: [
+            { key: "screen_lock_timeout_minutes", label: "Minutos de inactividad", defaultVal: 10, min: 1, max: 480 }
+          ],
+          showNumWhen: "true"
+        },
         { key: "kiosk_user_switching", code: "user_switching=false", title: "Ocultar 'Cambiar de usuario' en el menú Inicio", desc: "Obliga a cerrar sesión para que entre otro estudiante" },
         { key: "kiosk_start_new_session", code: "start_new_session=false", title: "Impedir abrir una segunda sesión gráfica paralela", desc: "Mantiene una única sesión activa por portátil" },
         { key: "disable_chvt", code: "polkit:org.freedesktop.login1.chvt", title: "Bloquear salto a consolas Ctrl+Alt+F2..F12", desc: "Anula el cambio de terminal virtual en KWin Wayland" },

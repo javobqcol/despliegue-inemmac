@@ -377,6 +377,7 @@ DEFAULT_GPOS = {
             "kiosk_config_keybinding": True,
             "kiosk_show_menubar": True,
             "kiosk_lock_screen": True,
+            "screen_lock_autolock": False,
             "kiosk_user_switching": True,
             "kiosk_start_new_session": True,
             "disable_chvt": True,
@@ -531,6 +532,11 @@ def save_gpo(payload_str):
         elif k == "screen_off_minutes":
             try:
                 clean_rules[k] = max(0, min(480, int(v)))
+            except (TypeError, ValueError):
+                pass
+        elif k == "screen_lock_timeout_minutes":
+            try:
+                clean_rules[k] = max(1, min(480, int(v)))
             except (TypeError, ValueError):
                 pass
         elif k == "scheduled_shutdown_time":
