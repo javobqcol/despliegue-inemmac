@@ -488,7 +488,10 @@ Rectangle {
             }
         }
         function onLoginFailed() {
-            statusMsg.text = root.lastAuthError !== "" ? root.lastAuthError : "Usuario o contraseña incorrectos"
+            var st = root.stationName ? " (" + root.stationName.toUpperCase() + ")" : ""
+            statusMsg.text = root.lastAuthError !== ""
+                ? root.lastAuthError
+                : "Acceso denegado: clave incorrecta o tu cuenta no está asignada a este equipo" + st + "."
             root.lastAuthError = ""
             passField.text = ""
             passField.forceActiveFocus()
