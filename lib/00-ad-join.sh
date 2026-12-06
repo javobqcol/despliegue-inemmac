@@ -183,43 +183,62 @@ fi
 # 9. Configurar PAM en Arch (/etc/pam.d/system-auth) para pam_sss.so + auto-creación de /home (pam_mkhomedir.so)
 if [ -f /etc/pam.d/system-auth ]; then
     cp -n /etc/pam.d/system-auth /etc/pam.d/system-auth.pre-aula-ad 2>/dev/null || true
-    if ! grep -q "pam_sss.so" /etc/pam.d/system-auth; then
-        python3 - << 'PYPAM_ARCH'
+    python3 - << 'PYPAM_ARCH'
+import re
 from pathlib import Path
+
 p = Path("/etc/pam.d/system-auth")
 lines = p.read_text(encoding="utf-8").splitlines()
+has_sss = any("pam_sss.so" in l for l in lines)
 out = []
 added_auth = added_acct = added_pass = added_sess = False
-for line in lines:
-    s = line.strip()
-    if not added_auth and s.startswith("auth") and "pam_unix.so" in s:
-        out.append(line.replace("required", "sufficient") if "required" in s else line)
-        out.append("auth       sufficient                  pam_sss.so forward_pass")
-        added_auth = True
-        continue
-    if not added_acct and s.startswith("account") and "pam_unix.so" in s:
+
+if has_sss:
+    # Reparar el salto [success=1 default=bad] en pam_unix.so si pam_sss.so quedó insertado antes de pam_faillock authfail
+    for line in lines:
+        s = line.strip()
+        if s.startswith("auth") and "pam_unix.so" in s and re.search(r"\[success=1\b", s):
+            line = re.sub(r"\[success=1\s+default=bad\]", "[success=2 default=ignore]", line)
+            line = re.sub(r"\[success=1\b", "[success=2", line)
+        elif s.startswith("auth") and "pam_sss.so" in s and "sufficient" in s:
+            line = "auth       [success=1 default=bad]     pam_sss.so           forward_pass"
         out.append(line)
-        out.append("account    [default=bad success=ok user_unknown=ignore authinfo_unavail=ignore] pam_sss.so")
-        added_acct = True
-        continue
-    if not added_pass and s.startswith("password") and "pam_unix.so" in s:
+else:
+    for line in lines:
+        s = line.strip()
+        if not added_auth and s.startswith("auth") and "pam_unix.so" in s:
+            if re.search(r"\[success=1\b", s):
+                # Arch pambase usa [success=1 default=bad] antes de pam_faillock authfail; al insertar pam_sss.so debe saltar 2
+                fixed = re.sub(r"\[success=1\s+default=bad\]", "[success=2 default=ignore]", line)
+                fixed = re.sub(r"\[success=1\b", "[success=2", fixed)
+                out.append(fixed)
+                out.append("auth       [success=1 default=bad]     pam_sss.so           forward_pass")
+            else:
+                out.append(line.replace("required", "sufficient") if "required" in s else line)
+                out.append("auth       sufficient                  pam_sss.so forward_pass")
+            added_auth = True
+            continue
+        if not added_acct and s.startswith("account") and "pam_unix.so" in s:
+            out.append(line)
+            out.append("account    [default=bad success=ok user_unknown=ignore authinfo_unavail=ignore] pam_sss.so")
+            added_acct = True
+            continue
+        if not added_pass and s.startswith("password") and "pam_unix.so" in s:
+            out.append(line)
+            out.append("password   sufficient                  pam_sss.so use_authtok")
+            added_pass = True
+            continue
+        if not added_sess and s.startswith("session") and "pam_unix.so" in s:
+            out.append(line)
+            out.append("session    optional                    pam_sss.so")
+            added_sess = True
+            continue
         out.append(line)
-        out.append("password   sufficient                  pam_sss.so use_authtok")
-        added_pass = True
-        continue
-    if not added_sess and s.startswith("session") and "pam_unix.so" in s:
-        out.append(line)
-        out.append("session    optional                    pam_sss.so")
-        added_sess = True
-        continue
-    out.append(line)
+
 if not any("pam_mkhomedir.so" in l for l in out):
     out.append("session    required                    pam_mkhomedir.so skel=/etc/skel umask=0077")
 p.write_text("\n".join(out) + "\n", encoding="utf-8")
 PYPAM_ARCH
-    elif ! grep -q "pam_mkhomedir.so" /etc/pam.d/system-auth; then
-        echo "session    required                    pam_mkhomedir.so skel=/etc/skel umask=0077" >> /etc/pam.d/system-auth
-    fi
 fi
 
 # 10. Activar SSSD y verificar resolución AD + ticket Kerberos de máquina
