@@ -61,6 +61,7 @@ blockglobalshortcutsrule=2
 EOF_KWIN
 
 cat << 'EOF_SUDO_VIGIA' > /etc/sudoers.d/aula-vigia
+Defaults!/usr/local/bin/aula-vigia-sync.py !syslog, !pam_session
 ALL ALL=(root) NOPASSWD: /usr/local/bin/aula-vigia-sync.py, /usr/local/bin/aula-check-usb.sh
 EOF_SUDO_VIGIA
 chmod 0440 /etc/sudoers.d/aula-vigia
@@ -631,12 +632,15 @@ mkdir -p /etc/systemd/user
 cat << 'UNIT' > /etc/systemd/user/aula-vigia.service
 [Unit]
 Description=Monitor y bloqueo de aula
-PartOf=graphical-session.target
-After=graphical-session.target
+# Sin PartOf=graphical-session.target: plasma-shutdown detiene graphical-session.target
+# en modo "fail"; si este oneshot tiene un job "start" cada 5s, PartOf provoca
+# TransactionIsDestructive y bloquea el cierre de sesión en Plasma 6.
+# El timer sí mantiene PartOf=graphical-session.target para detenerse al cerrar sesión.
 
 [Service]
 Type=oneshot
 KillMode=process
+TimeoutStartSec=10s
 ExecStart=/usr/local/bin/aula-vigia.sh
 UNIT
 
