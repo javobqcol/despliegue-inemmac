@@ -251,6 +251,7 @@ Rectangle {
 
     property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
     property string stationName: (typeof sddm !== "undefined" && sddm.hostName) ? sddm.hostName : ""
+    property string lastAuthError: ""
 
     Image {
         id: bgImage
@@ -310,8 +311,8 @@ Rectangle {
 
     Rectangle {
         id: loginBox
-        width: 400
-        height: 350
+        width: 420
+        height: 380
         anchors.centerIn: parent
         radius: 16
         color: "#d9111827"
@@ -374,8 +375,8 @@ Rectangle {
                     border.width: 1
                 }
                 KeyNavigation.tab: loginBtn
-                Keys.onReturnPressed: sddm.login(userField.text.trim(), passField.text, root.sessionIndex)
-                Keys.onEnterPressed: sddm.login(userField.text.trim(), passField.text, root.sessionIndex)
+                Keys.onReturnPressed: { root.lastAuthError = ""; statusMsg.text = ""; sddm.login(userField.text.trim(), passField.text, root.sessionIndex) }
+                Keys.onEnterPressed: { root.lastAuthError = ""; statusMsg.text = ""; sddm.login(userField.text.trim(), passField.text, root.sessionIndex) }
             }
 
             Text {
@@ -404,7 +405,7 @@ Rectangle {
                     radius: 8
                     color: loginBtn.pressed ? "#0284c7" : (loginBtn.hovered ? "#7dd3fc" : "#38bdf8")
                 }
-                onClicked: sddm.login(userField.text.trim(), passField.text, root.sessionIndex)
+                onClicked: { root.lastAuthError = ""; statusMsg.text = ""; sddm.login(userField.text.trim(), passField.text, root.sessionIndex) }
             }
         }
     }
@@ -464,8 +465,20 @@ Rectangle {
 
     Connections {
         target: sddm
+        function onErrorMessage(message) {
+            var m = String(message || "")
+            if (/permission denied|permiso denegado|access denied|acceso denegado|not allowed|no permitid/i.test(m)) {
+                var st = root.stationName ? " (" + root.stationName.toUpperCase() + ")" : ""
+                root.lastAuthError = "Acceso denegado: tu cuenta no tiene permiso para usar este equipo" + st + "."
+            } else if (/lock|bloquead/i.test(m)) {
+                root.lastAuthError = "Cuenta bloqueada temporalmente por demasiados intentos."
+            } else if (/expired|caducad|expirad/i.test(m)) {
+                root.lastAuthError = "Tu cuenta o contraseña ha expirado. Consulta con el docente."
+            }
+        }
         function onLoginFailed() {
-            statusMsg.text = "Usuario o contraseña incorrectos"
+            statusMsg.text = root.lastAuthError !== "" ? root.lastAuthError : "Usuario o contraseña incorrectos"
+            root.lastAuthError = ""
             passField.text = ""
             passField.forceActiveFocus()
         }
