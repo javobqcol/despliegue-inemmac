@@ -118,6 +118,14 @@ if actions or kcms:
 elif target.exists():
     target.unlink()
 
+lock_rc = udir / "kscreenlockerrc"
+if rules.get("kiosk_lock_screen") is True:
+    lock_rc.write_text("[Daemon]\nAutolock[$i]=false\nLockOnResume[$i]=false\n", encoding="utf-8")
+    os.chown(lock_rc, 0, gid)
+    os.chmod(lock_rc, 0o640)
+elif lock_rc.exists():
+    lock_rc.unlink()
+
 apps_dir = udir / "share" / "applications"
 if rules.get("block_terminal_apps") is True:
     (udir / "share").mkdir(parents=True, exist_ok=True)
@@ -1048,6 +1056,38 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         if target.exists():
             target.unlink()
             print(f"[GPO-AD] Reglas KDE Kiosk limpiadas para {username} (perfil sin restricciones)")
+
+    lock_rc = udir / "kscreenlockerrc"
+    lock_changed = False
+    if rules_dict.get("kiosk_lock_screen") is True:
+        want_lock = "[Daemon]\nAutolock[$i]=false\nLockOnResume[$i]=false\n"
+        old_lock = lock_rc.read_text(encoding="utf-8", errors="ignore") if lock_rc.is_file() else ""
+        if old_lock != want_lock:
+            lock_rc.write_text(want_lock, encoding="utf-8")
+            os.chown(lock_rc, 0, gid)
+            os.chmod(lock_rc, 0o640)
+            lock_changed = True
+            print(f"[GPO-AD] Bloqueo automático de pantalla desactivado (kscreenlockerrc) para {username}")
+    elif lock_rc.exists():
+        lock_rc.unlink()
+        lock_changed = True
+        print(f"[GPO-AD] Bloqueo automático de pantalla restaurado para {username}")
+
+    if lock_changed and uid >= 1000:
+        runtime_dir = f"/run/user/{uid}"
+        bus_path = f"{runtime_dir}/bus"
+        if os.path.exists(bus_path):
+            for obj_path in ("/org/freedesktop/ScreenSaver", "/ScreenSaver"):
+                subprocess.run(
+                    [
+                        "setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups",
+                        "env", f"USER={username}", f"XDG_RUNTIME_DIR={runtime_dir}",
+                        f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus_path}",
+                        "busctl", "--user", "call", "org.freedesktop.ScreenSaver",
+                        obj_path, "org.kde.screensaver", "configure",
+                    ],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+                )
 
     terminal_desktops = (
         "org.kde.konsole.desktop", "konsole.desktop", "xterm.desktop", "uxterm.desktop",
