@@ -11,6 +11,7 @@ LAB_SUBTITLE="${LAB_SUBTITLE:-Laboratorio de Tecnología e Informática}"
 DOMAIN="${DOMAIN:-ad.colegio.lan}"
 REALM="${REALM:-${DOMAIN^^}}"
 DC_FQDN="${DC_FQDN:-dc01.${DOMAIN}}"
+SERVER_URL="${SERVER_URL:-http://${SERVER_IP:-${DC_FQDN}}:8765}"
 TIMEZONE="${TIMEZONE:-America/Bogota}"
 KEYMAP_CONSOLE="${KEYMAP_CONSOLE:-la-latin1}"
 KEYMAP_X11="${KEYMAP_X11:-latam}"
@@ -217,7 +218,10 @@ BG_DIR="/usr/local/share/backgrounds"
 mkdir -p "$THEME_DIR" "$BG_DIR" /etc/sddm.conf.d
 
 if [ -f /tmp/sddm-login.jpg ]; then
-    install -m 644 /tmp/sddm-login.jpg "$BG_DIR/sddm-login.jpg"
+    install -m 644 /tmp/sddm-login.jpg "$BG_DIR/.sddm-login-default.jpg"
+    if [ ! -f "$BG_DIR/sddm-login.jpg" ]; then
+        install -m 644 /tmp/sddm-login.jpg "$BG_DIR/sddm-login.jpg"
+    fi
     rm -f /tmp/sddm-login.jpg
 elif [ ! -f "$BG_DIR/sddm-login.jpg" ]; then
     echo "[$EQ_NAME] AVISO: no se encontró /tmp/sddm-login.jpg" >&2
@@ -260,6 +264,54 @@ Rectangle {
     property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
     property string stationName: (typeof sddm !== "undefined" && sddm.hostName) ? sddm.hostName : ""
     property string lastAuthError: ""
+    property string netState: "checking"
+    property string netProbeUrl: "__SERVER_URL_QML__/api/config"
+    property var activeXhr: null
+
+    function checkServerNet() {
+        try {
+            if (root.activeXhr) {
+                try { root.activeXhr.abort() } catch (e) {}
+                root.activeXhr = null
+            }
+            var xhr = new XMLHttpRequest()
+            root.activeXhr = xhr
+            netTimeoutTimer.restart()
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState === XMLHttpRequest.DONE) {
+                    netTimeoutTimer.stop()
+                    if (root.activeXhr === xhr) root.activeXhr = null
+                    root.netState = (xhr.status >= 200 && xhr.status < 500) ? "online" : "offline"
+                }
+            }
+            xhr.open("GET", root.netProbeUrl + "?_t=" + Date.now(), true)
+            xhr.send()
+        } catch (e) {
+            netTimeoutTimer.stop()
+            root.netState = "offline"
+        }
+    }
+
+    Timer {
+        id: netTimeoutTimer
+        interval: 3000
+        repeat: false
+        onTriggered: {
+            if (root.activeXhr) {
+                try { root.activeXhr.abort() } catch (e) {}
+                root.activeXhr = null
+            }
+            root.netState = "offline"
+        }
+    }
+
+    Timer {
+        id: netPollTimer
+        interval: 8000
+        running: true
+        repeat: true
+        onTriggered: root.checkServerNet()
+    }
 
     Image {
         id: bgImage
@@ -418,6 +470,52 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        id: netBadge
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.margins: 28
+        height: 36
+        width: netRow.implicitWidth + 24
+        radius: 18
+        color: root.netState === "offline" ? "#d9450a0a" : "#cc0f172a"
+        border.color: root.netState === "online" ? "#22c55e" : (root.netState === "offline" ? "#ef4444" : "#f59e0b")
+        border.width: 1
+
+        Row {
+            id: netRow
+            anchors.centerIn: parent
+            spacing: 8
+
+            Rectangle {
+                width: 10
+                height: 10
+                radius: 5
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.netState === "online" ? "#22c55e" : (root.netState === "offline" ? "#ef4444" : "#f59e0b")
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.netState === "online"
+                    ? "Red y servidor conectados"
+                    : (root.netState === "offline" ? "Sin conexión al servidor" : "Verificando red...")
+                color: root.netState === "online" ? "#dcfce7" : (root.netState === "offline" ? "#fecaca" : "#fde68a")
+                font.pixelSize: 13
+                font.bold: true
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                root.netState = "checking"
+                root.checkServerNet()
+            }
+        }
+    }
+
     Row {
         anchors.bottom: parent.bottom
         anchors.right: parent.right
@@ -498,10 +596,14 @@ Rectangle {
         }
     }
 
-    Component.onCompleted: userField.forceActiveFocus()
+    Component.onCompleted: {
+        userField.forceActiveFocus()
+        root.checkServerNet()
+    }
 }
 EOF_QML
-sed -i "s|__SCHOOL_QML__|${SCHOOL_QML}|g; s|__SUBTITLE_QML__|${SUBTITLE_QML}|g" "$THEME_DIR/Main.qml"
+SERVER_URL_QML=$(printf '%s' "${SERVER_URL%/}" | sed 's/\\/\\\\/g; s/"/\\"/g')
+sed -i "s|__SCHOOL_QML__|${SCHOOL_QML}|g; s|__SUBTITLE_QML__|${SUBTITLE_QML}|g; s|__SERVER_URL_QML__|${SERVER_URL_QML}|g" "$THEME_DIR/Main.qml"
 
 rm -f /etc/sddm.conf.d/20-theme-maldives.conf /etc/sddm.conf.d/10-aula-login.conf
 # En Fedora/Debian, kde_settings.conf (empieza por 'k') o /etc/sddm.conf pisan archivos 10-*.conf
@@ -529,7 +631,7 @@ EOF_CONF
 systemctl disable plasmalogin.service plasma-login-manager.service gdm.service lightdm.service 2>/dev/null || true
 systemctl enable --force sddm.service
 
-if [ -f "$BG_DIR/sddm-login.jpg" ]; then
+if [ -f "$BG_DIR/sddm-login.jpg" ] && [ ! -f "$BG_DIR/.sddm-login-default.jpg" ]; then
     cp -f "$BG_DIR/sddm-login.jpg" "$BG_DIR/.sddm-login-default.jpg"
     chmod 644 "$BG_DIR/.sddm-login-default.jpg"
 fi
