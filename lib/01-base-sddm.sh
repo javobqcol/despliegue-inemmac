@@ -516,15 +516,18 @@ Rectangle {
 
     Connections {
         target: sddm
-        function onErrorMessage(message) {
+        function onInformationMessage(message) {
             var m = String(message || "")
             if (/permission denied|permiso denegado|access denied|acceso denegado|not allowed|no permitid/i.test(m)) {
                 var st = root.stationName ? " (" + root.stationName.toUpperCase() + ")" : ""
                 root.lastAuthError = "Acceso denegado: tu cuenta no tiene permiso para usar este equipo" + st + "."
+                statusMsg.text = root.lastAuthError
             } else if (/lock|bloquead/i.test(m)) {
                 root.lastAuthError = "Cuenta bloqueada temporalmente por demasiados intentos."
+                statusMsg.text = root.lastAuthError
             } else if (/expired|caducad|expirad/i.test(m)) {
                 root.lastAuthError = "Tu cuenta o contraseña ha expirado. Consulta con el docente."
+                statusMsg.text = root.lastAuthError
             }
         }
         function onLoginFailed() {
