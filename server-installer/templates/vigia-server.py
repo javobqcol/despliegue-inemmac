@@ -301,6 +301,12 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                     continue
                 if rk == "lockscreen_wallpaper_path" and not pol_rules.get("lockscreen_wallpaper"):
                     continue
+                if rk in ("browser_url_blocklist_list", "browser_url_allowlist_list") and not pol_rules.get("browser_url_blocklist"):
+                    continue
+                if rk in ("browser_homepage_url", "browser_bookmarks_list") and not pol_rules.get("browser_homepage"):
+                    continue
+                if rk == "scheduled_shutdown_time" and not pol_rules.get("scheduled_shutdown"):
+                    continue
                 if rk == "shared_resources" and isinstance(rv, list):
                     for sr in rv:
                         if not isinstance(sr, dict):

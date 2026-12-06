@@ -58,7 +58,7 @@ if [ "${1:-}" = "--pam" ]; then
     PAM_JSON=$(curl "${PAM_CURL[@]}" "${SERVER_URL}/api/gpo?host=${EQ_NAME}&user=${PAM_U}" 2>/dev/null || true)
     if [ -n "$PAM_JSON" ]; then
         PAM_JSON="$PAM_JSON" python3 - "$PAM_U" "$PAM_GID" << 'PYPAMKIOSK' 2>/dev/null || true
-import json, os, sys
+import json, os, pwd, shutil, sys
 from pathlib import Path
 user, gid = sys.argv[1], int(sys.argv[2])
 rules = (json.loads(os.environ.get("PAM_JSON") or "{}") or {}).get("rules") or {}
@@ -74,6 +74,7 @@ action_map = {
     "kiosk_show_menubar": ["action/options_show_menubar[$i]=false"],
     "kiosk_run_command": ["action/run_command[$i]=false", "run_command[$i]=false"],
     "kiosk_shell_access": ["action/shell_access[$i]=false", "shell_access[$i]=false"],
+    "block_terminal_apps": ["action/shell_access[$i]=false", "shell_access[$i]=false"],
     "kiosk_lock_screen": ["action/lock_screen[$i]=false", "lock_screen[$i]=false"],
     "kiosk_user_switching": ["action/switch_user[$i]=false", "switch_user[$i]=false", "user_switching[$i]=false"],
     "kiosk_start_new_session": ["action/start_new_session[$i]=false", "start_new_session[$i]=false"],
@@ -86,6 +87,10 @@ kcm_map = {
     "kcm_keys": ["kcm_keys[$i]=false", "kcm_keys.desktop[$i]=false"],
     "kcm_autostart": ["kcm_autostart[$i]=false", "kcm_autostart.desktop[$i]=false"],
 }
+TERMINAL_DESKTOPS = (
+    "org.kde.konsole.desktop", "konsole.desktop", "xterm.desktop", "uxterm.desktop",
+    "kitty.desktop", "alacritty.desktop", "org.gnome.Terminal.desktop", "org.gnome.Ptyxis.desktop",
+)
 base = Path("/run/aula-gpo-ad/xdg")
 base.mkdir(parents=True, exist_ok=True)
 os.chmod(base, 0o755)
@@ -93,7 +98,7 @@ udir = base / user
 udir.mkdir(parents=True, exist_ok=True)
 os.chown(udir, 0, gid)
 os.chmod(udir, 0o750)
-actions = [item for k, items in action_map.items() if rules.get(k) is True for item in items]
+actions = list(dict.fromkeys(item for k, items in action_map.items() if rules.get(k) is True for item in items))
 kcms = [item for k, items in kcm_map.items() if rules.get(k) is True for item in items]
 target = udir / "kdeglobals"
 if actions or kcms:
@@ -112,6 +117,44 @@ if actions or kcms:
     os.chmod(target, 0o640)
 elif target.exists():
     target.unlink()
+
+apps_dir = udir / "share" / "applications"
+if rules.get("block_terminal_apps") is True:
+    (udir / "share").mkdir(parents=True, exist_ok=True)
+    os.chown(udir / "share", 0, gid)
+    os.chmod(udir / "share", 0o750)
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    os.chown(apps_dir, 0, gid)
+    os.chmod(apps_dir, 0o750)
+    hide_txt = "[Desktop Entry]\nType=Application\nName=Terminal\nHidden=true\nNoDisplay=true\n"
+    for df in TERMINAL_DESKTOPS:
+        dp = apps_dir / df
+        dp.write_text(hide_txt, encoding="utf-8")
+        os.chown(dp, 0, gid)
+        os.chmod(dp, 0o640)
+elif apps_dir.is_dir():
+    for df in TERMINAL_DESKTOPS:
+        (apps_dir / df).unlink(missing_ok=True)
+
+# Limpieza de Descargas y Papelera SOLO al iniciar sesión (nunca durante la clase)
+if rules.get("clean_downloads_on_login") is True:
+    try:
+        pw = pwd.getpwnam(user)
+        uhome = Path(pw.pw_dir)
+        if pw.pw_uid >= 1000 and uhome.is_dir() and str(uhome).startswith("/home/"):
+            for rel in ("Descargas", "Downloads", ".local/share/Trash/files", ".local/share/Trash/info"):
+                d = uhome / rel
+                if d.is_dir() and not d.is_symlink():
+                    for child in list(d.iterdir()):
+                        try:
+                            if child.is_symlink() or child.is_file():
+                                child.unlink()
+                            elif child.is_dir():
+                                shutil.rmtree(child, ignore_errors=True)
+                        except OSError:
+                            pass
+    except Exception:
+        pass
 PYPAMKIOSK
     fi
     # Disparar sincronización completa en segundo plano (sin bloquear el inicio de sesión)
@@ -199,17 +242,98 @@ rules = data.get("rules") or {}
 def flag(key):
     return bool(rules.get(key))
 
-# --- 1. Políticas base de Google Chrome / Chromium (archivo separado 10-aula-gpo.json) ---
+# --- 1. Políticas de Navegadores Web (Google Chrome, Chromium y Mozilla Firefox) ---
+def _parse_url_list(raw_val) -> list[str]:
+    if not raw_val:
+        return []
+    out = []
+    for tok in re.split(r"[\r\n,;]+", str(raw_val)):
+        t = tok.strip()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def _to_firefox_pattern(entry: str) -> str:
+    t = entry.strip()
+    if t == "*":
+        return "<all_urls>"
+    if "://" in t:
+        if t.count("/") < 3:
+            return t.rstrip("/") + "/*"
+        return t
+    dom = t.lstrip("*.").strip("/")
+    return f"*://*.{dom}/*"
+
+
+def _parse_bookmarks(raw_val) -> list[tuple[str, str]]:
+    if not raw_val:
+        return []
+    out = []
+    for raw_line in str(raw_val).splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "|" in line:
+            name, url = [p.strip() for p in line.split("|", 1)]
+        else:
+            url = line
+            name = re.sub(r"^https?://", "", url).split("/")[0]
+        if url.startswith(("http://", "https://")) and name:
+            out.append((name[:64], url))
+    return out
+
+
 chrome_pol = {}
+ff_pol = {}
 if flag("block_incognito"):
     chrome_pol["IncognitoModeAvailability"] = 1
+    ff_pol["DisablePrivateBrowsing"] = True
 if flag("block_devtools"):
     chrome_pol["DeveloperToolsAvailability"] = 2
+    ff_pol["DisableDeveloperTools"] = True
 if flag("block_add_person"):
     chrome_pol["BrowserAddPersonEnabled"] = False
+    ff_pol["DisableProfileImport"] = True
 if flag("safe_search"):
     chrome_pol["ForceGoogleSafeSearch"] = True
     chrome_pol["ForceYouTubeRestrict"] = 2
+if flag("disable_doh"):
+    chrome_pol["DnsOverHttpsMode"] = "off"
+    ff_pol["DNSOverHTTPS"] = {"Enabled": False, "Locked": True}
+if flag("block_extensions"):
+    chrome_pol["ExtensionInstallBlocklist"] = ["*"]
+    ff_pol["BlockAboutAddons"] = True
+    ff_pol["ExtensionSettings"] = {"*": {"installation_mode": "blocked"}}
+
+if flag("browser_url_blocklist"):
+    blocked_urls = _parse_url_list(rules.get("browser_url_blocklist_list"))
+    allowed_urls = _parse_url_list(rules.get("browser_url_allowlist_list"))
+    if blocked_urls:
+        chrome_pol["URLBlocklist"] = blocked_urls
+        wf = {"Block": [_to_firefox_pattern(u) for u in blocked_urls]}
+        if allowed_urls:
+            chrome_pol["URLAllowlist"] = allowed_urls
+            wf["Exceptions"] = [_to_firefox_pattern(u) for u in allowed_urls]
+        ff_pol["WebsiteFilter"] = wf
+    elif allowed_urls:
+        chrome_pol["URLAllowlist"] = allowed_urls
+
+if flag("browser_homepage"):
+    hp_url = str(rules.get("browser_homepage_url") or "").strip()
+    if hp_url.startswith(("http://", "https://")):
+        chrome_pol["HomepageLocation"] = hp_url
+        chrome_pol["HomepageIsNewTabPage"] = False
+        chrome_pol["RestoreOnStartup"] = 4
+        chrome_pol["RestoreOnStartupURLs"] = [hp_url]
+        ff_pol["Homepage"] = {"URL": hp_url, "Locked": True, "StartPage": "homepage"}
+    bms = _parse_bookmarks(rules.get("browser_bookmarks_list"))
+    if bms:
+        managed_bms = [{"toplevel_name": "Enlaces"}, *[{"name": n, "url": u} for n, u in bms]]
+        chrome_pol["BookmarkBarEnabled"] = True
+        chrome_pol["ManagedBookmarks"] = managed_bms
+        ff_pol["DisplayBookmarksToolbar"] = "always"
+        ff_pol["ManagedBookmarks"] = managed_bms
 
 for pol_dir in ("/etc/opt/chrome/policies/managed", "/etc/chromium/policies/managed"):
     os.makedirs(pol_dir, exist_ok=True)
@@ -219,9 +343,21 @@ for pol_dir in ("/etc/opt/chrome/policies/managed", "/etc/chromium/policies/mana
     tmp_path = os.path.join(pol_dir, f".10-aula-gpo.json.{os.getpid()}.tmp")
     final_path = os.path.join(pol_dir, "10-aula-gpo.json")
     with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(chrome_pol, f, indent=2)
+        json.dump(chrome_pol, f, indent=2, ensure_ascii=False)
     os.chmod(tmp_path, 0o644)
     os.replace(tmp_path, final_path)
+
+ff_dirs = ["/etc/firefox/policies"]
+if os.path.isdir("/etc/firefox-esr") or os.path.isdir("/usr/lib/firefox-esr"):
+    ff_dirs.append("/etc/firefox-esr/policies")
+for ff_dir in ff_dirs:
+    os.makedirs(ff_dir, exist_ok=True)
+    tmp_ff = os.path.join(ff_dir, f".policies.json.{os.getpid()}.tmp")
+    final_ff = os.path.join(ff_dir, "policies.json")
+    with open(tmp_ff, "w", encoding="utf-8") as f:
+        json.dump({"policies": ff_pol}, f, indent=2, ensure_ascii=False)
+    os.chmod(tmp_ff, 0o644)
+    os.replace(tmp_ff, final_ff)
 
 for stale in ("/etc/xdg/kdeglobals", "/etc/xdg/plasmashellrc"):
     if os.path.exists(stale):
@@ -310,6 +446,95 @@ if flag("disable_tty") or flag("disable_chvt"):
     os.makedirs("/etc/systemd/logind.conf.d", exist_ok=True)
     with open("/etc/systemd/logind.conf.d/99-aula-gpo.conf", "w", encoding="utf-8") as f:
         f.write("[Login]\nNAutoVTs=0\n")
+
+# --- 2c. Bloqueo de memorias USB (Polkit udisks2), Bluetooth y Apagado Programado ---
+usb_rule_path = Path("/etc/polkit-1/rules.d/49-aula-block-usb.rules")
+if "block_usb_storage" in rules and rules.get("block_usb_storage") is not None:
+    if bool(rules.get("block_usb_storage")):
+        usb_rule_txt = (
+            "// Generado por Aula Libre GPO AD — bloquea montaje de almacenamiento USB a estudiantes\n"
+            "polkit.addRule(function(action, subject) {\n"
+            "    if (action.id === \"org.freedesktop.udisks2.filesystem-mount\" ||\n"
+            "        action.id === \"org.freedesktop.udisks2.filesystem-mount-system\" ||\n"
+            "        action.id === \"org.freedesktop.udisks2.filesystem-mount-other-seat\" ||\n"
+            "        action.id === \"org.freedesktop.udisks2.encrypted-unlock\" ||\n"
+            "        action.id === \"org.freedesktop.udisks2.encrypted-unlock-system\") {\n"
+            "        if (subject.user === \"root\" || subject.isInGroup(\"wheel\") || subject.isInGroup(\"sudo\") ||\n"
+            "            subject.isInGroup(\"docentes\") || subject.isInGroup(\"Docentes\")) {\n"
+            "            return polkit.Result.YES;\n"
+            "        }\n"
+            "        return polkit.Result.NO;\n"
+            "    }\n"
+            "});\n"
+        )
+        usb_rule_path.parent.mkdir(parents=True, exist_ok=True)
+        if not usb_rule_path.is_file() or usb_rule_path.read_text(encoding="utf-8", errors="ignore") != usb_rule_txt:
+            usb_rule_path.write_text(usb_rule_txt, encoding="utf-8")
+            os.chmod(usb_rule_path, 0o644)
+            print("[GPO-AD] Bloqueo de memorias USB activado (Polkit udisks2)")
+    elif usb_rule_path.exists():
+        usb_rule_path.unlink()
+        print("[GPO-AD] Bloqueo de memorias USB desactivado")
+
+if "disable_bluetooth" in rules and rules.get("disable_bluetooth") is not None:
+    if bool(rules.get("disable_bluetooth")):
+        subprocess.run(["rfkill", "block", "bluetooth"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        bt_state = subprocess.run(["systemctl", "is-enabled", "bluetooth.service"], capture_output=True, text=True, check=False).stdout.strip()
+        if bt_state != "masked":
+            subprocess.run(["systemctl", "mask", "--now", "bluetooth.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            print("[GPO-AD] Bluetooth desactivado (radio bloqueada y servicio enmascarado)")
+    else:
+        bt_state = subprocess.run(["systemctl", "is-enabled", "bluetooth.service"], capture_output=True, text=True, check=False).stdout.strip()
+        if bt_state == "masked":
+            subprocess.run(["systemctl", "unmask", "bluetooth.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run(["rfkill", "unblock", "bluetooth"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run(["systemctl", "enable", "--now", "bluetooth.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            print("[GPO-AD] Bluetooth restaurado")
+
+sd_svc = Path("/etc/systemd/system/aula-scheduled-poweroff.service")
+sd_tmr = Path("/etc/systemd/system/aula-scheduled-poweroff.timer")
+if "scheduled_shutdown" in rules and rules.get("scheduled_shutdown") is not None:
+    if bool(rules.get("scheduled_shutdown")):
+        raw_t = str(rules.get("scheduled_shutdown_time") or "18:30").strip()
+        m_t = re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", raw_t)
+        hhmm = f"{int(m_t.group(1)):02d}:{m_t.group(2)}" if m_t else "18:30"
+        svc_txt = (
+            "[Unit]\n"
+            "Description=Apagado automático programado del laboratorio (GPO AD)\n\n"
+            "[Service]\n"
+            "Type=oneshot\n"
+            "ExecStart=/usr/bin/systemctl poweroff\n"
+        )
+        tmr_txt = (
+            "[Unit]\n"
+            f"Description=Temporizador de apagado diario a las {hhmm} (GPO AD)\n\n"
+            "[Timer]\n"
+            f"OnCalendar=*-*-* {hhmm}:00\n"
+            "Persistent=false\n"
+            "AccuracySec=30s\n\n"
+            "[Install]\n"
+            "WantedBy=timers.target\n"
+        )
+        changed = False
+        if not sd_svc.is_file() or sd_svc.read_text(encoding="utf-8", errors="ignore") != svc_txt:
+            sd_svc.write_text(svc_txt, encoding="utf-8")
+            os.chmod(sd_svc, 0o644)
+            changed = True
+        if not sd_tmr.is_file() or sd_tmr.read_text(encoding="utf-8", errors="ignore") != tmr_txt:
+            sd_tmr.write_text(tmr_txt, encoding="utf-8")
+            os.chmod(sd_tmr, 0o644)
+            changed = True
+        if changed:
+            subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            subprocess.run(["systemctl", "enable", "--now", "aula-scheduled-poweroff.timer"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            print(f"[GPO-AD] Apagado automático programado a las {hhmm}")
+    else:
+        if sd_tmr.exists() or sd_svc.exists():
+            subprocess.run(["systemctl", "disable", "--now", "aula-scheduled-poweroff.timer"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            sd_tmr.unlink(missing_ok=True)
+            sd_svc.unlink(missing_ok=True)
+            subprocess.run(["systemctl", "daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            print("[GPO-AD] Apagado automático programado desactivado")
 
 if flag("disable_baloo"):
     os.makedirs("/etc/xdg", exist_ok=True)
@@ -764,6 +989,7 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         "kiosk_show_menubar": ["action/options_show_menubar[$i]=false"],
         "kiosk_run_command": ["action/run_command[$i]=false", "run_command[$i]=false"],
         "kiosk_shell_access": ["action/shell_access[$i]=false", "shell_access[$i]=false"],
+        "block_terminal_apps": ["action/shell_access[$i]=false", "shell_access[$i]=false"],
         "kiosk_lock_screen": ["action/lock_screen[$i]=false", "lock_screen[$i]=false"],
         "kiosk_user_switching": ["action/switch_user[$i]=false", "switch_user[$i]=false", "user_switching[$i]=false"],
         "kiosk_start_new_session": ["action/start_new_session[$i]=false", "start_new_session[$i]=false"],
@@ -783,7 +1009,7 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
     udir.mkdir(parents=True, exist_ok=True)
     os.chown(udir, 0, gid)
     os.chmod(udir, 0o750)
-    actions = [item for k, items in action_map.items() if rules_dict.get(k) is True for item in items]
+    actions = list(dict.fromkeys(item for k, items in action_map.items() if rules_dict.get(k) is True for item in items))
     kcms = [item for k, items in kcm_map.items() if rules_dict.get(k) is True for item in items]
     target = udir / "kdeglobals"
     if actions or kcms:
@@ -808,6 +1034,29 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         if target.exists():
             target.unlink()
             print(f"[GPO-AD] Reglas KDE Kiosk limpiadas para {username} (perfil sin restricciones)")
+
+    terminal_desktops = (
+        "org.kde.konsole.desktop", "konsole.desktop", "xterm.desktop", "uxterm.desktop",
+        "kitty.desktop", "alacritty.desktop", "org.gnome.Terminal.desktop", "org.gnome.Ptyxis.desktop",
+    )
+    apps_dir = udir / "share" / "applications"
+    if rules_dict.get("block_terminal_apps") is True:
+        (udir / "share").mkdir(parents=True, exist_ok=True)
+        os.chown(udir / "share", 0, gid)
+        os.chmod(udir / "share", 0o750)
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        os.chown(apps_dir, 0, gid)
+        os.chmod(apps_dir, 0o750)
+        hide_txt = "[Desktop Entry]\nType=Application\nName=Terminal\nHidden=true\nNoDisplay=true\n"
+        for df in terminal_desktops:
+            dp = apps_dir / df
+            if not dp.is_file() or dp.read_text(encoding="utf-8", errors="ignore") != hide_txt:
+                dp.write_text(hide_txt, encoding="utf-8")
+                os.chown(dp, 0, gid)
+                os.chmod(dp, 0o640)
+    elif apps_dir.is_dir():
+        for df in terminal_desktops:
+            (apps_dir / df).unlink(missing_ok=True)
 
 
 # Aplicar fondo de pantalla de bloqueo global (/etc/xdg/kscreenlockerrc) si está configurado
@@ -880,7 +1129,7 @@ if cur_uid >= 1000 and cur_user and cur_user != "sin_sesion":
 else:
     print(f"[GPO-AD] Sin sesión de usuario >= 1000 activa (user={cur_user}, uid={cur_uid})")
 
-print(f"[GPO-AD] Reglas de Chrome aplicadas: {list(chrome_pol.keys())}")
+print(f"[GPO-AD] Reglas de navegador aplicadas — Chrome/Chromium: {list(chrome_pol.keys())} | Firefox: {list(ff_pol.keys())}")
 PYGPO
 
     POL_NAME=$(printf '%s' "$GPO_JSON" | python3 -c '
@@ -944,6 +1193,10 @@ cat << 'EOF_AULA_XDG' > /etc/profile.d/aula-gpo-xdg.sh
 case ":${XDG_CONFIG_DIRS:-/etc/xdg}:" in
     *":/run/aula-gpo-ad/xdg/$USER:"*) ;;
     *) export XDG_CONFIG_DIRS="/run/aula-gpo-ad/xdg/$USER:${XDG_CONFIG_DIRS:-/etc/xdg}" ;;
+esac
+case ":${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:" in
+    *":/run/aula-gpo-ad/xdg/$USER/share:"*) ;;
+    *) export XDG_DATA_DIRS="/run/aula-gpo-ad/xdg/$USER/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;;
 esac
 EOF_AULA_XDG
 chmod 0644 /etc/profile.d/aula-gpo-xdg.sh

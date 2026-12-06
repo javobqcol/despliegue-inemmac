@@ -321,7 +321,9 @@ DEFAULT_GPOS = {
             "kcm_autostart": True,
             "block_incognito": True,
             "block_add_person": True,
-            "safe_search": True
+            "safe_search": True,
+            "disable_doh": True,
+            "block_extensions": True
         }
     },
     "03-perfil-docentes": {
@@ -339,10 +341,12 @@ DEFAULT_GPOS = {
             "kiosk_show_menubar": False,
             "kiosk_run_command": False,
             "kiosk_shell_access": False,
+            "block_terminal_apps": False,
             "kiosk_lock_screen": False,
             "kiosk_user_switching": False,
             "kiosk_start_new_session": False,
             "disable_chvt": False,
+            "clean_downloads_on_login": False,
             "kcm_networkmanagement": False,
             "kcm_kscreen": False,
             "kcm_powerdevil": False,
@@ -352,7 +356,10 @@ DEFAULT_GPOS = {
             "block_incognito": False,
             "block_devtools": False,
             "block_add_person": False,
-            "safe_search": False
+            "safe_search": False,
+            "disable_doh": False,
+            "block_extensions": False,
+            "browser_url_blocklist": False
         }
     }
 }
@@ -460,6 +467,10 @@ def save_gpo(payload_str):
                 clean_rules[k] = max(0, min(480, int(v)))
             except (TypeError, ValueError):
                 pass
+        elif k == "scheduled_shutdown_time":
+            m = re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", str(v or "").strip())
+            if m:
+                clean_rules[k] = f"{int(m.group(1)):02d}:{m.group(2)}"
         elif isinstance(v, str):
             v_clean = v.strip()
             if v_clean:

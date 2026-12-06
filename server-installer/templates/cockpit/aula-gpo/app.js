@@ -58,18 +58,20 @@ const TREE_BY_SCOPE = {
       open: false,
       items: [
         { key: "kiosk_run_command", code: "action/run_command=false", title: "Deshabilitar KRunner (Alt+Espacio / Alt+F2)", desc: "Bloquea el lanzador rápido de comandos y rutas" },
-        { key: "kiosk_shell_access", code: "action/shell_access=false", title: "Bloquear terminal integrada en aplicaciones KDE", desc: "Desactiva el panel de terminal F4 en Dolphin y llamadas a consola" }
+        { key: "kiosk_shell_access", code: "action/shell_access=false", title: "Bloquear terminal integrada en aplicaciones KDE", desc: "Desactiva el panel de terminal F4 en Dolphin y llamadas a consola" },
+        { key: "block_terminal_apps", code: "xdg:hide-konsole/terminals", title: "Ocultar y bloquear aplicaciones de terminal (Konsole / XTerm)", desc: "Oculta Konsole, XTerm, Kitty y GNOME Terminal del menú Inicio y lanzadores para este perfil (sin afectar a Docentes)" }
       ]
     },
     {
       id: "cat_session",
-      title: "Sesión, Bloqueo y Consolas TTY",
+      title: "Sesión, Bloqueo, Limpieza y Consolas TTY",
       open: false,
       items: [
         { key: "kiosk_lock_screen", code: "lock_screen=false", title: "Impedir bloquear la pantalla (Meta+L)", desc: "Evita que un alumno deje el equipo bloqueado para el siguiente curso" },
         { key: "kiosk_user_switching", code: "user_switching=false", title: "Ocultar 'Cambiar de usuario' en el menú Inicio", desc: "Obliga a cerrar sesión para que entre otro estudiante" },
         { key: "kiosk_start_new_session", code: "start_new_session=false", title: "Impedir abrir una segunda sesión gráfica paralela", desc: "Mantiene una única sesión activa por portátil" },
-        { key: "disable_chvt", code: "polkit:org.freedesktop.login1.chvt", title: "Bloquear salto a consolas Ctrl+Alt+F2..F12", desc: "Anula el cambio de terminal virtual en KWin Wayland" }
+        { key: "disable_chvt", code: "polkit:org.freedesktop.login1.chvt", title: "Bloquear salto a consolas Ctrl+Alt+F2..F12", desc: "Anula el cambio de terminal virtual en KWin Wayland" },
+        { key: "clean_downloads_on_login", code: "pam:clean-downloads-trash", title: "Limpiar Descargas y Papelera al iniciar sesión", desc: "Vacía ~/Descargas, ~/Downloads y la Papelera una sola vez al abrir sesión (nunca borra archivos durante la clase)" }
       ]
     },
     {
@@ -87,20 +89,44 @@ const TREE_BY_SCOPE = {
     },
     {
       id: "cat_chrome",
-      title: "Navegador Google Chrome",
+      title: "Navegadores Web (Google Chrome, Chromium y Firefox)",
       open: false,
       items: [
-        { key: "block_incognito", code: "IncognitoModeAvailability=1", title: "Bloquear ventanas de incógnito", desc: "Deshabilita la navegación privada" },
-        { key: "block_devtools", code: "DeveloperToolsAvailability=2", title: "Bloquear herramientas de desarrollador (F12)", desc: "Impide inspeccionar o alterar código de evaluaciones web" },
-        { key: "block_add_person", code: "BrowserAddPersonEnabled=false", title: "Impedir añadir perfiles personales de Chrome", desc: "Evita iniciar sesión con cuentas externas de Google" },
-        { key: "safe_search", code: "ForceGoogleSafeSearch=true", title: "Forzar Google SafeSearch", desc: "Activa el filtro estricto de contenido en búsquedas" }
+        { key: "block_incognito", code: "Incognito / PrivateBrowsing", title: "Bloquear ventanas de incógnito / privadas", desc: "Deshabilita la navegación privada en Chrome, Chromium y Firefox" },
+        { key: "block_devtools", code: "DeveloperTools=off", title: "Bloquear herramientas de desarrollador (F12)", desc: "Impide inspeccionar o alterar código de evaluaciones web" },
+        { key: "block_add_person", code: "BrowserAddPersonEnabled=false", title: "Impedir añadir perfiles personales", desc: "Evita iniciar sesión con cuentas externas o importar perfiles" },
+        { key: "safe_search", code: "ForceGoogleSafeSearch=true", title: "Forzar Google SafeSearch y YouTube Restringido", desc: "Activa el filtro estricto de contenido en búsquedas y YouTube" },
+        { key: "disable_doh", code: "DnsOverHttpsMode=off", title: "Desactivar DNS sobre HTTPS (DoH)", desc: "Obliga a los navegadores a usar el DNS de Samba AD y Pi-hole (impide saltarse filtros DNS)" },
+        { key: "block_extensions", code: "ExtensionInstallBlocklist=*", title: "Bloquear instalación de extensiones / VPNs", desc: "Impide instalar extensiones VPN o proxies en Chrome, Chromium y Firefox" },
+        {
+          key: "browser_url_blocklist",
+          code: "URLBlocklist / WebsiteFilter",
+          title: "Bloquear / permitir sitios web (Lista negra o Modo Examen)",
+          desc: "Bloquea dominios concretos (ej. youtube.com, tiktok.com) o escribe * para bloquear todo internet y dejar solo las excepciones permitidas",
+          showTextWhen: "true",
+          textFields: [
+            { key: "browser_url_blocklist_list", label: "Sitios bloqueados (uno por línea o separados por coma; * = bloquear todo)", placeholder: "youtube.com\ntiktok.com\npoki.com", multiline: true },
+            { key: "browser_url_allowlist_list", label: "Excepciones permitidas (opcional, ej. plataforma de examen)", placeholder: "classroom.google.com\nmoodle.colegio.edu", multiline: true }
+          ]
+        },
+        {
+          key: "browser_homepage",
+          code: "HomepageLocation + ManagedBookmarks",
+          title: "Página de inicio y barra de marcadores gestionados",
+          desc: "Define la página inicial y fija enlaces institucionales en la barra de marcadores de Chrome, Chromium y Firefox",
+          showTextWhen: "true",
+          textFields: [
+            { key: "browser_homepage_url", label: "URL de inicio", placeholder: "https://classroom.google.com", multiline: false },
+            { key: "browser_bookmarks_list", label: "Marcadores (uno por línea: Nombre | https://url)", placeholder: "Classroom | https://classroom.google.com\nGeoGebra | https://www.geogebra.org", multiline: true }
+          ]
+        }
       ]
     }
   ],
   machine: [
     {
       id: "cat_m_sys",
-      title: "Consolas, Bloqueo de Login, Energía y Servicios del Sistema",
+      title: "Consolas, USB, Bluetooth, Energía y Apagado Programado",
       open: true,
       items: [
         {
@@ -127,6 +153,28 @@ const TREE_BY_SCOPE = {
             { key: "screen_off_minutes", label: "Apagar pantalla tras (min, 0=nunca)", defaultVal: 15, min: 0, max: 480 }
           ],
           showNumWhen: "true"
+        },
+        {
+          key: "block_usb_storage",
+          code: "polkit:udisks2-block-usb",
+          title: "Bloquear memorias USB de almacenamiento (pendrives / discos)",
+          desc: "Impide montar memorias USB a estudiantes sin afectar teclado, ratón, audífonos ni cuentas Docentes/Admin"
+        },
+        {
+          key: "disable_bluetooth",
+          code: "systemd+rfkill:bluetooth=off",
+          title: "Desactivar Bluetooth en los equipos",
+          desc: "Bloquea radio y servicio Bluetooth (ahorra batería/RAM y evita emparejar celulares o parlantes en clase)"
+        },
+        {
+          key: "scheduled_shutdown",
+          code: "systemd.timer:auto-poweroff",
+          title: "Apagado automático diario programado",
+          desc: "Apaga los equipos que queden encendidos a una hora fija cada día (no apaga equipos al encenderlos al día siguiente)",
+          showTextWhen: "true",
+          textFields: [
+            { key: "scheduled_shutdown_time", label: "Hora de apagado (24h, ej. 18:30)", placeholder: "18:30", defaultVal: "18:30", inputType: "time" }
+          ]
         },
         { key: "disable_tty", code: "logind:NAutoVTs=0", title: "Deshabilitar consolas TTY de texto", desc: "Impide abrir terminales virtuales en tty2..tty6" },
         { key: "disable_baloo", code: "baloofilerc:Indexing-Enabled=false", title: "Apagar indexador de archivos Baloo", desc: "Reduce uso de CPU y disco en los portátiles Celeron" }
@@ -632,7 +680,10 @@ function renderRuleInputs(scope, rules) {
     masterChk.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const targetVal = masterChk.checked ? "true" : "unset";
-      details.querySelectorAll(".cat-body select").forEach(s => { s.value = targetVal; });
+      details.querySelectorAll(".cat-body > .row > select[data-key]").forEach(s => {
+        s.value = targetVal;
+        s.dispatchEvent(new Event("change"));
+      });
       updateCategoryState(details);
     });
 
@@ -694,6 +745,29 @@ function renderRuleInputs(scope, rules) {
         }).join("");
         numHtml = `<div class="num-row${showNums ? "" : " is-hidden"}">${fieldsHtml}</div>`;
       }
+      let textHtml = "";
+      if (Array.isArray(r.textFields) && r.textFields.length) {
+        const showTexts = !r.showTextWhen || strVal === r.showTextWhen;
+        const fieldsHtml = r.textFields.map(tf => {
+          const tv = String(rules[tf.key] ?? tf.defaultVal ?? "");
+          if (tf.multiline) {
+            return `
+              <label class="text-group">
+                <span class="path-label">${escapeHtml(tf.label)}:</span>
+                <textarea class="gpo-textarea" rows="3" data-text-key="${escapeHtml(tf.key)}" placeholder="${escapeHtml(tf.placeholder || "")}">${escapeHtml(tv)}</textarea>
+              </label>
+            `;
+          }
+          const inpType = tf.inputType || "text";
+          return `
+            <label class="text-group">
+              <span class="path-label">${escapeHtml(tf.label)}:</span>
+              <input type="${escapeHtml(inpType)}" class="gpo-text-input" data-text-key="${escapeHtml(tf.key)}" value="${escapeHtml(tv)}" placeholder="${escapeHtml(tf.placeholder || "")}">
+            </label>
+          `;
+        }).join("");
+        textHtml = `<div class="text-row${showTexts ? "" : " is-hidden"}">${fieldsHtml}</div>`;
+      }
       const trueLbl = r.trueLabel || "Activada";
       const falseLbl = r.falseLabel || "Desactivada";
       row.innerHTML = `
@@ -702,6 +776,7 @@ function renderRuleInputs(scope, rules) {
           <small>${escapeHtml(r.desc)}</small>
           ${pathHtml}
           ${numHtml}
+          ${textHtml}
         </div>
         <select data-key="${escapeHtml(r.key)}">
           <option value="unset" ${strVal === "unset" ? "selected" : ""}>No configurada</option>
@@ -731,9 +806,13 @@ function renderRuleInputs(scope, rules) {
       }
       const keySel = row.querySelector("select[data-key]");
       const numRowEl = row.querySelector(".num-row");
+      const textRowEl = row.querySelector(".text-row");
       keySel.addEventListener("change", () => {
         if (numRowEl && r.showNumWhen) {
           numRowEl.classList.toggle("is-hidden", keySel.value !== r.showNumWhen);
+        }
+        if (textRowEl && r.showTextWhen) {
+          textRowEl.classList.toggle("is-hidden", keySel.value !== r.showTextWhen);
         }
         updateCategoryState(details);
       });
@@ -812,6 +891,16 @@ function saveGpo() {
     const val = parseInt(inp.value, 10);
     if (!Number.isNaN(val)) {
       rules[inp.dataset.numKey] = val;
+    }
+  });
+  document.querySelectorAll("#rules_container [data-text-key]").forEach(inp => {
+    const textRow = inp.closest(".text-row");
+    if (textRow && textRow.classList.contains("is-hidden")) {
+      return;
+    }
+    const val = inp.value.trim();
+    if (val) {
+      rules[inp.dataset.textKey] = val;
     }
   });
   if (currentSharedResources.length > 0) {
