@@ -295,6 +295,60 @@ async function renderWallpaperPreview(filename, boxEl, metaEl) {
   }
 }
 
+function uploadWallpaperToServer(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error("No se seleccionó ningún archivo."));
+    if (!/\.(jpe?g|png|webp)$/i.test(file.name)) {
+      return reject(new Error("Formato no admitido. Usa imágenes JPG, PNG o WebP."));
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      return reject(new Error("La imagen supera el límite de 12 MB."));
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("No se pudo leer el archivo seleccionado."));
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result);
+      const b64 = bytesToBase64(bytes);
+      const mime = detectImageMime(bytes);
+      const localDataUrl = `data:${mime};base64,${b64}`;
+
+      let outBuf = "";
+      const proc = cockpit.spawn(["python3", BACKEND, "upload_wallpaper"], { superuser: "require", err: "out" });
+      proc.stream(chunk => { outBuf += chunk; });
+      proc.input(JSON.stringify({ filename: file.name, data_b64: b64 }), false);
+      proc.then(
+        out => {
+          const raw = (outBuf || out || "").trim();
+          let res;
+          try { res = JSON.parse(raw); } catch { return reject(new Error(raw || "Respuesta inválida del servidor")); }
+          if (!res.ok) return reject(new Error(res.error || "Error subiendo imagen"));
+          res.localDataUrl = localDataUrl;
+          resolve(res);
+        },
+        (err, data) => {
+          const raw = (outBuf || (typeof data === "string" ? data : "") || (err && (err.message || err.problem || String(err))) || "Error subiendo imagen").trim();
+          reject(new Error(raw));
+        }
+      );
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function refreshAllWallpaperSelects(activeSelect, selectedFilename) {
+  const wps = state.wallpapers || [];
+  document.querySelectorAll("#rules_container select.wp-select").forEach(sel => {
+    const prevVal = (sel === activeSelect) ? selectedFilename : sel.value;
+    const isKnown = wps.includes(prevVal);
+    sel.innerHTML =
+      wps.map(fn => `<option value="${escapeHtml(fn)}" ${fn === prevVal ? "selected" : ""}>${escapeHtml(fn)}</option>`).join("") +
+      `<option value="__custom__" ${!isKnown ? "selected" : ""}>Otra imagen...</option>`;
+    if (sel === activeSelect && isKnown) {
+      sel.value = selectedFilename;
+    }
+  });
+}
+
 function populateWallpaperDatalist() {
   const dl = document.getElementById("wallpaper_datalist");
   if (!dl) return;
@@ -697,7 +751,7 @@ function renderRuleInputs(scope, rules) {
       row.className = "row";
       const curPath = String(rules[r.pathKey] ?? r.defaultPath ?? "");
       let pathHtml = "";
-      if (r.pathKey && r.isWallpaper && (state.wallpapers || []).length > 0) {
+      if (r.pathKey && r.isWallpaper) {
         const wps = state.wallpapers || [];
         const isKnown = wps.includes(curPath);
         const wpOpts = wps.map(fn => `<option value="${escapeHtml(fn)}" ${fn === curPath ? "selected" : ""}>${escapeHtml(fn)}</option>`).join("");
@@ -713,9 +767,13 @@ function renderRuleInputs(scope, rules) {
                    data-path-key="${escapeHtml(r.pathKey)}"
                    value="${escapeHtml(curPath)}"
                    placeholder="${escapeHtml(r.pathPlaceholder || "sddm-login.jpg")}">
+            <label class="wp-upload-btn" title="Subir imagen JPG, PNG o WebP a /srv/samba/wallpaper">
+              📤 Subir imagen
+              <input type="file" class="wp-file-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+            </label>
           </div>
           <div class="wp-preview-wrap">
-            <div class="wp-preview-box">Cargando...</div>
+            <div class="wp-preview-box wp-dropzone" title="Arrastra aquí una imagen JPG, PNG o WebP para subirla al servidor">Arrastra imagen aquí</div>
             <div class="wp-preview-meta"></div>
           </div>
         `;
@@ -787,8 +845,10 @@ function renderRuleInputs(scope, rules) {
       const wpSel = row.querySelector(".wp-select");
       const previewBox = row.querySelector(".wp-preview-box");
       const previewMeta = row.querySelector(".wp-preview-meta");
+      const keySel = row.querySelector("select[data-key]");
       if (wpSel) {
         const wpInp = row.querySelector("input[data-path-key]");
+        const wpFile = row.querySelector(".wp-file-input");
         if (previewBox) renderWallpaperPreview(wpInp.value, previewBox, previewMeta);
         wpSel.addEventListener("change", () => {
           if (wpSel.value === "__custom__") {
@@ -803,8 +863,55 @@ function renderRuleInputs(scope, rules) {
         wpInp.addEventListener("change", () => {
           if (previewBox) renderWallpaperPreview(wpInp.value, previewBox, previewMeta);
         });
+
+        const handleFileUpload = async (file) => {
+          if (!file) return;
+          if (previewMeta) previewMeta.textContent = `Subiendo ${file.name}...`;
+          try {
+            const res = await uploadWallpaperToServer(file);
+            state.wallpapers = res.wallpapers || state.wallpapers;
+            wpThumbCache.set(res.filename, res.localDataUrl);
+            refreshAllWallpaperSelects(wpSel, res.filename);
+            wpInp.value = res.filename;
+            wpInp.classList.add("is-hidden");
+            if (previewBox) {
+              previewBox.innerHTML = `<img class="wp-preview-img" src="${res.localDataUrl}" alt="${escapeHtml(res.filename)}">`;
+            }
+            if (previewMeta) previewMeta.textContent = `${res.filename} (${Math.round((res.size || 0) / 1024)} KB)`;
+            if (keySel && keySel.value === "unset") {
+              keySel.value = "true";
+              keySel.dispatchEvent(new Event("change"));
+            }
+            showToast(`Imagen "${res.filename}" subida a /srv/samba/wallpaper (pulsa Guardar GPO)`);
+          } catch (err) {
+            if (previewMeta) previewMeta.textContent = wpInp.value || "";
+            alert("No se pudo subir la imagen: " + (err.message || err));
+          }
+        };
+
+        if (wpFile) {
+          wpFile.addEventListener("change", () => {
+            const f = wpFile.files && wpFile.files[0];
+            wpFile.value = "";
+            handleFileUpload(f);
+          });
+        }
+        if (previewBox) {
+          previewBox.addEventListener("dragover", (ev) => {
+            ev.preventDefault();
+            previewBox.classList.add("is-dragover");
+          });
+          previewBox.addEventListener("dragleave", () => {
+            previewBox.classList.remove("is-dragover");
+          });
+          previewBox.addEventListener("drop", (ev) => {
+            ev.preventDefault();
+            previewBox.classList.remove("is-dragover");
+            const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+            handleFileUpload(f);
+          });
+        }
       }
-      const keySel = row.querySelector("select[data-key]");
       const numRowEl = row.querySelector(".num-row");
       const textRowEl = row.querySelector(".text-row");
       keySel.addEventListener("change", () => {

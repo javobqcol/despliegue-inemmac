@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-import configparser, json, os, re, socket, subprocess, sys, time
+import base64, configparser, json, os, re, socket, subprocess, sys, time, unicodedata
 
 AULA_CONF = "/opt/aula-libre/aula.conf"
 
@@ -123,6 +123,72 @@ def discover_wallpapers():
             if os.path.isfile(full) and os.path.splitext(fn)[1].lower() in WALLPAPER_EXTS:
                 imgs.append(fn)
     return imgs
+
+
+MAX_WALLPAPER_BYTES = 12 * 1024 * 1024
+
+
+def _sanitize_wallpaper_name(raw_name):
+    base = os.path.basename(str(raw_name or "").strip())
+    stem, ext = os.path.splitext(base)
+    ext = ext.lower()
+    if ext not in WALLPAPER_EXTS:
+        return ""
+    norm = unicodedata.normalize("NFKD", stem)
+    ascii_stem = "".join(ch for ch in norm if not unicodedata.combining(ch))
+    clean_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", ascii_stem).strip(".-_")
+    if not clean_stem:
+        clean_stem = f"fondo-{int(time.time())}"
+    return f"{clean_stem[:64]}{ext}"
+
+
+def _valid_image_magic(blob, ext):
+    if not blob or len(blob) < 12:
+        return False
+    if ext in (".jpg", ".jpeg"):
+        return blob.startswith(b"\xff\xd8\xff")
+    if ext == ".png":
+        return blob.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == ".webp":
+        return blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"
+    return False
+
+
+def upload_wallpaper():
+    try:
+        raw_in = sys.stdin.read()
+        data = json.loads(raw_in or "{}")
+        filename = _sanitize_wallpaper_name(data.get("filename"))
+        if not filename:
+            print(json.dumps({"ok": False, "error": "Formato no admitido. Usa imágenes .jpg, .jpeg, .png o .webp."}), flush=True)
+            return
+        b64 = str(data.get("data_b64") or "").strip()
+        if not b64:
+            print(json.dumps({"ok": False, "error": "No se recibieron datos de la imagen."}), flush=True)
+            return
+        blob = base64.b64decode(b64, validate=True)
+        if len(blob) > MAX_WALLPAPER_BYTES:
+            print(json.dumps({"ok": False, "error": "La imagen supera el límite de 12 MB."}), flush=True)
+            return
+        ext = os.path.splitext(filename)[1].lower()
+        if not _valid_image_magic(blob, ext):
+            print(json.dumps({"ok": False, "error": "El archivo no es una imagen JPG, PNG o WebP válida."}), flush=True)
+            return
+        os.makedirs(WALLPAPER_DIR, mode=0o755, exist_ok=True)
+        dest = os.path.join(WALLPAPER_DIR, filename)
+        tmp = os.path.join(WALLPAPER_DIR, f".{filename}.{os.getpid()}.tmp")
+        with open(tmp, "wb") as fh:
+            fh.write(blob)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dest)
+        print(json.dumps({
+            "ok": True,
+            "filename": filename,
+            "size": len(blob),
+            "wallpapers": discover_wallpapers(),
+        }, ensure_ascii=False), flush=True)
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": f"Error subiendo imagen: {exc}"}, ensure_ascii=False), flush=True)
 
 
 def _parse_bool(val, default=False):
@@ -550,3 +616,5 @@ if __name__ == "__main__":
     elif cmd == "seed_defaults":
         seed_defaults(True)
         print(json.dumps({"ok": True}))
+    elif cmd == "upload_wallpaper":
+        upload_wallpaper()
