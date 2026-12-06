@@ -290,12 +290,44 @@ done <<< "$ACCIONES"
 EXITOSOS=()
 FALLIDOS=()
 
-for EQ in "${OBJETIVOS[@]}"; do
-    if getent hosts "$EQ" >/dev/null 2>&1 || [[ "$EQ" == *.* ]]; then
-        TARGET_HOST="$EQ"
-    else
-        TARGET_HOST="$(echo "$EQ" | tr '[:upper:]' '[:lower:]').local"
+resolve_target_host() {
+    local eq="$1"
+    if [[ "$eq" == *.* ]]; then
+        printf '%s' "$eq"
+        return 0
     fi
+    local eq_low fqdn dc_ip_ans
+    eq_low=$(printf '%s' "$eq" | tr '[:upper:]' '[:lower:]')
+    fqdn="${eq_low}.${DOMAIN}"
+
+    # 1. Prioridad: DNS real del dominio Active Directory (FQDN)
+    if [ -n "${DOMAIN:-}" ] && getent ahostsv4 "$fqdn" >/dev/null 2>&1; then
+        printf '%s' "$fqdn"
+        return 0
+    fi
+    # 2. Nombre corto si el sistema ya resuelve por search domain o /etc/hosts
+    if getent ahostsv4 "$eq" >/dev/null 2>&1; then
+        printf '%s' "$eq"
+        return 0
+    fi
+    # 3. Consulta DNS directa al controlador de dominio (SERVER_IP)
+    if [ -n "${DOMAIN:-}" ] && [ -n "${SERVER_IP:-}" ]; then
+        if command -v dig >/dev/null 2>&1; then
+            dc_ip_ans=$(dig +short +time=2 +tries=1 "@${SERVER_IP}" "$fqdn" A 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+        elif command -v host >/dev/null 2>&1; then
+            dc_ip_ans=$(host -W 2 -t A "$fqdn" "$SERVER_IP" 2>/dev/null | awk '/has address/ {print $NF; exit}' || true)
+        fi
+        if [ -n "${dc_ip_ans:-}" ]; then
+            printf '%s' "$dc_ip_ans"
+            return 0
+        fi
+    fi
+    # 4. Último recurso: Avahi mDNS (.local) solo para equipos nuevos aún fuera del dominio
+    printf '%s.local' "$eq_low"
+}
+
+for EQ in "${OBJETIVOS[@]}"; do
+    TARGET_HOST="$(resolve_target_host "$EQ")"
 
     echo ""
     HOST_OK=1
