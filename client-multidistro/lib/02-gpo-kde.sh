@@ -77,6 +77,9 @@ session    optional   pam_exec.so seteuid /usr/local/bin/kde-gpo-sync.py
 EOF_PAM_GPO
 chmod 0644 /etc/pam.d/kde-gpo
 
+if [ ! -f /etc/pam.d/sddm ] && [ -f /usr/lib/pam.d/sddm ]; then
+  install -m 0644 -o root -g root /usr/lib/pam.d/sddm /etc/pam.d/sddm
+fi
 if [ -f /etc/pam.d/sddm ]; then
   sed -i 's/^[[:space:]]*@*include[[:space:]]\+kde-gpo/session include kde-gpo/' /etc/pam.d/sddm
   if ! grep -qE '^[[:space:]]*session[[:space:]]+include[[:space:]]+kde-gpo' /etc/pam.d/sddm; then

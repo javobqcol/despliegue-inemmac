@@ -1135,6 +1135,34 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
             (apps_dir / df).unlink(missing_ok=True)
 
 
+# Aplicar fondo de inicio de sesión SDDM (/usr/local/share/backgrounds/sddm-login.jpg) vía API HTTP/HTTPS
+sddm_dest = Path("/usr/local/share/backgrounds/sddm-login.jpg")
+sddm_default = Path("/usr/local/share/backgrounds/.sddm-login-default.jpg")
+if "sddm_login_wallpaper" in rules and rules.get("sddm_login_wallpaper") is not None:
+    if bool(rules.get("sddm_login_wallpaper")) and rules.get("sddm_login_wallpaper_path"):
+        sddm_wp_local, sddm_hash = download_wallpaper(rules.get("sddm_login_wallpaper_path"), file_prefix="aula-sddm")
+        if sddm_wp_local and Path(sddm_wp_local).is_file():
+            cur_hash = hashlib.sha256(sddm_dest.read_bytes()).hexdigest() if sddm_dest.is_file() else ""
+            if cur_hash != sddm_hash:
+                sddm_dest.parent.mkdir(parents=True, exist_ok=True)
+                tmp_sd = sddm_dest.parent / f".sddm-login.{os.getpid()}.tmp"
+                tmp_sd.write_bytes(Path(sddm_wp_local).read_bytes())
+                os.chmod(tmp_sd, 0o644)
+                os.replace(tmp_sd, sddm_dest)
+                print(f"[GPO-AD] Fondo SDDM actualizado: {rules.get('sddm_login_wallpaper_path')}")
+                if cur_uid < 10000:
+                    subprocess.run(["systemctl", "restart", "sddm.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    elif not bool(rules.get("sddm_login_wallpaper")) and sddm_default.is_file():
+        def_bytes = sddm_default.read_bytes()
+        if (not sddm_dest.is_file()) or (sddm_dest.read_bytes() != def_bytes):
+            tmp_sd = sddm_dest.parent / f".sddm-login.{os.getpid()}.tmp"
+            tmp_sd.write_bytes(def_bytes)
+            os.chmod(tmp_sd, 0o644)
+            os.replace(tmp_sd, sddm_dest)
+            print("[GPO-AD] Fondo SDDM restaurado al predeterminado")
+            if cur_uid < 10000:
+                subprocess.run(["systemctl", "restart", "sddm.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
 # Aplicar fondo de pantalla de bloqueo global (/etc/xdg/kscreenlockerrc) si está configurado
 lock_wp_local = ""
 if flag("lockscreen_wallpaper") and rules.get("lockscreen_wallpaper_path"):
@@ -1284,6 +1312,9 @@ cat << 'EOF_PAM_AD' > /etc/pam.d/aula-gpo-ad
 session    optional   pam_exec.so seteuid /usr/local/bin/aula-gpo-ad-sync.sh --pam
 EOF_PAM_AD
 chmod 0644 /etc/pam.d/aula-gpo-ad
+if [ ! -f /etc/pam.d/sddm ] && [ -f /usr/lib/pam.d/sddm ]; then
+    install -m 0644 -o root -g root /usr/lib/pam.d/sddm /etc/pam.d/sddm
+fi
 if [ -f /etc/pam.d/sddm ] && ! grep -qE '^[[:space:]]*session[[:space:]]+include[[:space:]]+aula-gpo-ad' /etc/pam.d/sddm; then
     echo "session include aula-gpo-ad" >> /etc/pam.d/sddm
 fi

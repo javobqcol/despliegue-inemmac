@@ -651,6 +651,7 @@ chmod 0644 /etc/aula-gpo-ad/sddm-sync.conf
 cat << 'EOF_SYNC_SH' > /usr/local/bin/aula-sddm-wallpaper.sh
 #!/usr/bin/env bash
 set -euo pipefail
+export KRB5CCNAME="FILE:/tmp/krb5cc_0"
 
 DC_FQDN="dc01.ad.colegio.lan"
 DOMAIN="ad.colegio.lan"
