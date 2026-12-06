@@ -471,6 +471,12 @@ def save_gpo(payload_str):
             m = re.match(r"^([01]?\d|2[0-3]):([0-5]\d)$", str(v or "").strip())
             if m:
                 clean_rules[k] = f"{int(m.group(1)):02d}:{m.group(2)}"
+        elif k == "browser_homepage_url":
+            u = str(v or "").strip()
+            if u and not any(ch in u for ch in (" ", "\t", "\r", "\n")):
+                if not u.startswith(("http://", "https://")) and "." in u:
+                    u = f"https://{u}"
+                clean_rules[k] = u
         elif isinstance(v, str):
             v_clean = v.strip()
             if v_clean:

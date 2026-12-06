@@ -115,8 +115,8 @@ EOF_IOSCHED
 udevadm control --reload-rules 2>/dev/null || true
 udevadm trigger --subsystem-match=block 2>/dev/null || true
 
-# Evitar que volcados de memoria (coredumps) o logs llenen el disco
-mkdir -p /etc/systemd/coredump.conf.d /etc/systemd/journald.conf.d
+# Evitar que volcados de memoria (coredumps), logs o cierres de sesión lentos frenen el equipo
+mkdir -p /etc/systemd/coredump.conf.d /etc/systemd/journald.conf.d /etc/systemd/user.conf.d /etc/systemd/system.conf.d
 cat << 'EOF_NOCOREDUMP' > /etc/systemd/coredump.conf.d/99-aula-nocoredump.conf
 [Coredump]
 Storage=none
@@ -127,6 +127,14 @@ cat << 'EOF_JRNL_SIZE' > /etc/systemd/journald.conf.d/99-aula-size.conf
 SystemMaxUse=100M
 MaxRetentionSec=14day
 EOF_JRNL_SIZE
+cat << 'EOF_FAST_LOGOUT' > /etc/systemd/user.conf.d/99-aula-fast-logout.conf
+[Manager]
+DefaultTimeoutStopSec=5s
+EOF_FAST_LOGOUT
+cat << 'EOF_FAST_SHUTDOWN' > /etc/systemd/system.conf.d/99-aula-fast-shutdown.conf
+[Manager]
+DefaultTimeoutStopSec=10s
+EOF_FAST_SHUTDOWN
 systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable paccache.timer 2>/dev/null || true
 

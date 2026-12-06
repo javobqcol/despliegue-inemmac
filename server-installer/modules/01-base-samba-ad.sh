@@ -182,8 +182,18 @@ EOF_SMB
     ui_ok "/etc/samba/smb.conf generado"
 
     # Evitar que clientes DHCP de la interfaz WAN (dhcpcd/dhclient/NetworkManager) sobrescriban /etc/resolv.conf
-    if [ -f /etc/dhcpcd.conf ] && ! grep -qE '^[[:space:]]*nohook[[:space:]]+resolv\.conf' /etc/dhcpcd.conf; then
-        printf '\n# Aula Libre: mantener /etc/resolv.conf apuntando al DNS interno de Samba AD\nnohook resolv.conf\n' >> /etc/dhcpcd.conf
+    if [ -f /etc/dhcpcd.conf ]; then
+        # Debe ir al INICIO del archivo (antes de cualquier bloque interface/profile en Debian 13)
+        if ! head -n 20 /etc/dhcpcd.conf | grep -qE '^[[:space:]]*nohook[[:space:]]+resolv\.conf'; then
+            TMP_DHCPCD=$(mktemp)
+            {
+                echo "# Aula Libre: mantener /etc/resolv.conf apuntando al DNS interno de Samba AD"
+                echo "nohook resolv.conf"
+                grep -vE '^[[:space:]]*nohook[[:space:]]+resolv\.conf' /etc/dhcpcd.conf
+            } > "$TMP_DHCPCD"
+            install -m 0644 -o root -g root "$TMP_DHCPCD" /etc/dhcpcd.conf
+            rm -f "$TMP_DHCPCD"
+        fi
     fi
     if [ -d /etc/NetworkManager/conf.d ]; then
         printf '[main]\ndns=none\n' > /etc/NetworkManager/conf.d/99-aula-samba-dns.conf

@@ -266,6 +266,17 @@ def _to_firefox_pattern(entry: str) -> str:
     return f"*://*.{dom}/*"
 
 
+def _normalize_http_url(raw_url: str) -> str:
+    u = str(raw_url or "").strip()
+    if not u:
+        return ""
+    if u.startswith(("http://", "https://")):
+        return u
+    if "." in u and " " not in u and not u.startswith(("javascript:", "file:", "data:", "chrome:")):
+        return f"https://{u}"
+    return ""
+
+
 def _parse_bookmarks(raw_val) -> list[tuple[str, str]]:
     if not raw_val:
         return []
@@ -275,11 +286,12 @@ def _parse_bookmarks(raw_val) -> list[tuple[str, str]]:
         if not line or line.startswith("#"):
             continue
         if "|" in line:
-            name, url = [p.strip() for p in line.split("|", 1)]
+            name, url_raw = [p.strip() for p in line.split("|", 1)]
+            url = _normalize_http_url(url_raw)
         else:
-            url = line
-            name = re.sub(r"^https?://", "", url).split("/")[0]
-        if url.startswith(("http://", "https://")) and name:
+            url = _normalize_http_url(line)
+            name = re.sub(r"^https?://", "", url).split("/")[0] if url else ""
+        if url and name:
             out.append((name[:64], url))
     return out
 
@@ -320,10 +332,12 @@ if flag("browser_url_blocklist"):
         chrome_pol["URLAllowlist"] = allowed_urls
 
 if flag("browser_homepage"):
-    hp_url = str(rules.get("browser_homepage_url") or "").strip()
-    if hp_url.startswith(("http://", "https://")):
+    hp_url = _normalize_http_url(rules.get("browser_homepage_url") or "")
+    if hp_url:
         chrome_pol["HomepageLocation"] = hp_url
         chrome_pol["HomepageIsNewTabPage"] = False
+        chrome_pol["ShowHomeButton"] = True
+        chrome_pol["NewTabPageLocation"] = hp_url
         chrome_pol["RestoreOnStartup"] = 4
         chrome_pol["RestoreOnStartupURLs"] = [hp_url]
         ff_pol["Homepage"] = {"URL": hp_url, "Locked": True, "StartPage": "homepage"}

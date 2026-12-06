@@ -233,6 +233,9 @@ def report_status(report: dict) -> None:
 
 
 def main() -> int:
+    if os.environ.get("PAM_TYPE", "open_session") != "open_session":
+        return 0
+
     username = os.environ.get("PAM_USER")
     if not username:
         return 0

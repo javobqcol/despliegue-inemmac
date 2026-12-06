@@ -783,27 +783,36 @@ async function executeBulk() {
   const btn = document.getElementById("btn_bulk_run");
   btn.disabled = true;
   btn.textContent = "⏳ Procesando lote...";
+  let keepDisabled = false;
   try {
     const res = await callBackend("bulk-users", collectBulkPayload());
     lastBulkCreds = res.created || [];
     const dlBtn = document.getElementById("btn_bulk_dl_creds");
     dlBtn.classList.toggle("is-hidden", lastBulkCreds.length === 0);
 
+    const failedCount = (res.failed || []).length;
     const failLines = (res.failed || []).map(f => `Fila ${f.row} (${f.username}): ${f.error}`).join(" | ");
     document.getElementById("bulk_summary").innerHTML = `
       <span class="pill ok">Creados: ${(res.created || []).length}</span>
       <span class="pill info">Actualizados: ${(res.updated || []).length}</span>
       <span class="pill muted">Omitidos: ${(res.skipped || []).length}</span>
-      <span class="pill err">Errores: ${(res.failed || []).length}</span>
+      <span class="pill err">Errores: ${failedCount}</span>
       ${failLines ? `<div style="width:100%;color:#fca5a5;font-size:0.8rem;">${esc(failLines)}</div>` : ""}
     `;
-    showToast(res.message, (res.failed || []).length > 0);
+    if (failedCount === 0) {
+      document.getElementById("bulk_text").value = "";
+      document.getElementById("bulk_common_pw").value = "";
+      document.getElementById("bulk_preview_tbody").innerHTML = "";
+      document.getElementById("bulk_preview_wrap").classList.add("is-hidden");
+      keepDisabled = true;
+    }
+    showToast(res.message, failedCount > 0);
     await loadState();
   } catch (err) {
     showToast(err.message, true);
   } finally {
     btn.textContent = "⚡ Ejecutar importación";
-    btn.disabled = false;
+    btn.disabled = keepDisabled;
   }
 }
 
