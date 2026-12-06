@@ -221,12 +221,24 @@ aula_debloat_and_school_apps() {
             [ "${#rem[@]}" -gt 0 ] && pacman -Rns --noconfirm "${rem[@]}" >/dev/null 2>&1 || true
             ;;
         zypper)
+            # 1. Quitar patrones de juegos/PIM sin cascada (para que zypper no los reinstale)
+            local -a zpats=()
+            local zpat
+            for zpat in patterns-games-games patterns-kde-kde_games patterns-kde-kde_pim; do
+                rpm -q "$zpat" >/dev/null 2>&1 && zpats+=("$zpat")
+            done
+            [ "${#zpats[@]}" -gt 0 ] && zypper --non-interactive remove "${zpats[@]}" >/dev/null 2>&1 || true
+
+            # 2. Quitar Akonadi, KDE PIM, chat, juegos y utilidades innecesarias
             local -a zrem=()
             local zpkg
-            for zpkg in akonadi-server kmail korganizer kaddressbook kontact akregator neochat elisa dragonplayer kamoso ktorrent krdc krfb kmahjongg kmines kpat; do
+            for zpkg in akonadi akonadi-server akonadi-mime kmail kmailtransport korganizer kaddressbook kontact akregator kleopatra konversation neochat elisa dragonplayer kamoso ktorrent krdc krfb kmahjongg kmines kpat kreversi ksudoku kbounce kbreakout kdiamond kolf kshisen ksquares ktuberling skanpage skanlite; do
                 rpm -q "$zpkg" >/dev/null 2>&1 && zrem+=("$zpkg")
             done
             [ "${#zrem[@]}" -gt 0 ] && zypper --non-interactive remove --clean-deps "${zrem[@]}" >/dev/null 2>&1 || true
+
+            # 3. Bloquear patrones de juegos/PIM y Akonadi para que futuras actualizaciones no los reinstalen
+            zypper --non-interactive addlock patterns-games-games patterns-kde-kde_games patterns-kde-kde_pim akonadi >/dev/null 2>&1 || true
             ;;
     esac
 
