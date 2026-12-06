@@ -34,6 +34,7 @@ PROTECTED_GROUPS = {
     "domain admins",
     "domain users",
     "domain computers",
+    "domain controllers",
     "domain guests",
     "enterprise admins",
     "schema admins",
@@ -91,15 +92,15 @@ def ok(data=None):
     out = {"ok": True}
     if data:
         out.update(data)
-    print(json.dumps(out, ensure_ascii=False))
+    print(json.dumps(out, ensure_ascii=False), flush=True)
     sys.exit(0)
 
 
-def fail(msg, details=None, code=1):
+def fail(msg, details=None, code=0):
     out = {"ok": False, "error": str(msg)}
     if details:
         out["details"] = str(details)
-    print(json.dumps(out, ensure_ascii=False))
+    print(json.dumps(out, ensure_ascii=False), flush=True)
     sys.exit(code)
 
 

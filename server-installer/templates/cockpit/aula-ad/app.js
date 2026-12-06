@@ -23,32 +23,50 @@ function showToast(msg, isError = false) {
 }
 
 function callBackend(action, payload = null) {
-  const proc = cockpit.spawn(["python3", BACKEND, action], { superuser: "require", err: "out" });
-  if (payload !== null) {
-    proc.input(JSON.stringify(payload));
-  }
-  return proc.then(out => {
-    let data;
-    try {
-      data = JSON.parse(out);
-    } catch {
-      throw new Error(out || "Respuesta inesperada del backend");
+  return new Promise((resolve, reject) => {
+    let outBuf = "";
+    const proc = cockpit.spawn(["python3", BACKEND, action], { superuser: "require", err: "out" });
+    proc.stream(chunk => {
+      outBuf += chunk;
+    });
+    if (payload !== null) {
+      proc.input(JSON.stringify(payload), false);
     }
-    if (!data.ok) {
-      throw new Error(data.error || "Error desconocido");
-    }
-    return data;
-  }, err => {
-    const raw = (err && (err.message || err.problem || String(err))) || "Error de ejecución";
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.error) throw new Error(parsed.error);
-    } catch (e) {
-      if (e instanceof Error && e.message !== raw && !raw.startsWith("{")) {
-        throw e;
+    proc.then(
+      out => {
+        const raw = (outBuf || out || "").trim();
+        let data;
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          reject(new Error(raw || "Respuesta inesperada del backend"));
+          return;
+        }
+        if (!data.ok) {
+          reject(new Error(data.error || "Error desconocido"));
+          return;
+        }
+        resolve(data);
+      },
+      (err, data) => {
+        const raw = (
+          outBuf ||
+          (typeof data === "string" ? data : "") ||
+          (err && (err.message || err.problem || String(err))) ||
+          "Error de ejecución"
+        ).trim();
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.error) {
+            reject(new Error(parsed.error));
+            return;
+          }
+        } catch {
+          // respuesta en texto plano
+        }
+        reject(new Error(raw));
       }
-    }
-    throw new Error(raw);
+    );
   });
 }
 
@@ -62,9 +80,28 @@ function showAdminBanner() {
 
 function openModal(title, bodyHtml, footHtml) {
   document.getElementById("modal_title").textContent = title;
-  document.getElementById("modal_body").innerHTML = bodyHtml;
+  document.getElementById("modal_body").innerHTML =
+    `<div id="modal_err" class="err-box is-hidden"></div>${bodyHtml}`;
   document.getElementById("modal_foot").innerHTML = footHtml;
   document.getElementById("modal_backdrop").classList.remove("is-hidden");
+}
+
+function showModalError(msg) {
+  const el = document.getElementById("modal_err");
+  if (el) {
+    el.textContent = msg;
+    el.classList.remove("is-hidden");
+    el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  showToast(msg, true);
+}
+
+function clearModalError() {
+  const el = document.getElementById("modal_err");
+  if (el) {
+    el.textContent = "";
+    el.classList.add("is-hidden");
+  }
 }
 
 function closeModal() {
@@ -412,6 +449,7 @@ function openUserModal(user = null) {
   document.getElementById("m_cancel").addEventListener("click", closeModal);
   document.getElementById("m_save").addEventListener("click", async () => {
     const btn = document.getElementById("m_save");
+    clearModalError();
     btn.disabled = true;
     try {
       const groups = [...document.querySelectorAll(".grp-chip:checked")].map(el => el.value);
@@ -466,7 +504,7 @@ function openUserModal(user = null) {
         }
       }
     } catch (err) {
-      showToast(err.message, true);
+      showModalError(err.message);
       btn.disabled = false;
     }
   });
@@ -519,7 +557,7 @@ function openResetPwdModal(user) {
         showToast(res.message);
       }
     } catch (err) {
-      showToast(err.message, true);
+      showModalError(err.message);
       btn.disabled = false;
     }
   });

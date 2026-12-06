@@ -85,6 +85,7 @@ td.empty { text-align: center; color: #94a3b8; padding: 22px; }
 .cred-box { background: #052e16; border: 1px solid #22c55e; border-radius: 8px; padding: 12px 14px; color: #dcfce7; font-size: 0.88rem; }
 .cred-box code { font-size: 0.98rem; color: #86efac; }
 .warn-box { background: #451a03; border: 1px solid #d97706; border-radius: 8px; padding: 10px 12px; color: #fde68a; font-size: 0.84rem; }
+.err-box { background: #450a0a; border: 1px solid #ef4444; border-radius: 8px; padding: 10px 12px; color: #fecaca; font-size: 0.86rem; font-weight: 500; }
 .admin-notice { padding: 14px 16px; border-radius: 8px; background: #451a03; border: 1px solid #d97706; color: #fde68a; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .admin-notice p { margin: 0; font-size: 0.9rem; }
 .is-hidden { display: none !important; }
