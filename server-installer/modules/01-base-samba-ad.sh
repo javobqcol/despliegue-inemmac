@@ -181,12 +181,21 @@ EOF_ZRAM
 EOF_SMB
     ui_ok "/etc/samba/smb.conf generado"
 
+    # Evitar que clientes DHCP de la interfaz WAN (dhcpcd/dhclient/NetworkManager) sobrescriban /etc/resolv.conf
+    if [ -f /etc/dhcpcd.conf ] && ! grep -qE '^[[:space:]]*nohook[[:space:]]+resolv\.conf' /etc/dhcpcd.conf; then
+        printf '\n# Aula Libre: mantener /etc/resolv.conf apuntando al DNS interno de Samba AD\nnohook resolv.conf\n' >> /etc/dhcpcd.conf
+    fi
+    if [ -d /etc/NetworkManager/conf.d ]; then
+        printf '[main]\ndns=none\n' > /etc/NetworkManager/conf.d/99-aula-samba-dns.conf
+    fi
+
     # Configurar /etc/resolv.conf apuntando a Samba AD local
     rm -f /etc/resolv.conf
     cat << EOF_RESOLV > /etc/resolv.conf
 search ${DOMAIN}
 nameserver 127.0.0.1
 EOF_RESOLV
+    chmod 0644 /etc/resolv.conf
 
     ui_run "Activando e iniciando servicio samba-ad-dc" systemctl enable --now samba-ad-dc
     sleep 3
