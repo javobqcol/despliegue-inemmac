@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Módulo 00 (Multi-Distro): helpers de compatibilidad para Arch (pacman), Fedora (dnf) y Debian/Kubuntu (apt)
+# Módulo 00 (Multi-Distro): helpers de compatibilidad para Arch (pacman), Fedora (dnf), Debian/Kubuntu (apt) y openSUSE (zypper)
 # Se inyecta al inicio del script remoto para que los módulos 01..04 funcionen sin depender de una sola distro.
 
 payload_pkg_helpers() {
@@ -20,6 +20,8 @@ elif command -v dnf >/dev/null 2>&1; then
     AULA_PKG_MGR="dnf"
 elif command -v apt-get >/dev/null 2>&1; then
     AULA_PKG_MGR="apt"
+elif command -v zypper >/dev/null 2>&1; then
+    AULA_PKG_MGR="zypper"
 fi
 
 _AULA_H=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
@@ -99,8 +101,28 @@ aula_pkg_install() {
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
+            zypper)
+                case "$item" in
+                    sddm)        pkgs+=(sddm) ;;
+                    avahi)       pkgs+=(avahi nss-mdns) ;;
+                    earlyoom)    pkgs+=(earlyoom) ;;
+                    ethtool)     pkgs+=(ethtool) ;;
+                    spectacle)   pkgs+=(spectacle) ;;
+                    imagemagick) pkgs+=(ImageMagick) ;;
+                    curl)        pkgs+=(curl) ;;
+                    tk)          pkgs+=(python3-tk) ;;
+                    ldap)        pkgs+=(python3-ldap3 python3-gssapi python3-cryptography) ;;
+                    shares)      pkgs+=(cifs-utils nfs-client) ;;
+                    ad_join)     pkgs+=(samba-client krb5-client sssd sssd-ad sssd-tools pam-config) ;;
+                    gwenview)    pkgs+=(gwenview) ;;
+                    okular)      pkgs+=(okular) ;;
+                    zram)        pkgs+=(zram-generator) ;;
+                    school_apps) pkgs+=(chromium MozillaFirefox MozillaFirefox-translations-common libreoffice libreoffice-l10n-es krita kolourpaint inkscape gimp vlc gwenview okular) ;;
+                    *)           pkgs+=("$item") ;;
+                esac
+                ;;
             *)
-                echo "[$(uname -n | cut -d. -f1)] ERROR: gestor de paquetes no soportado (requiere pacman, dnf o apt-get)." >&2
+                echo "[$(uname -n | cut -d. -f1)] ERROR: gestor de paquetes no soportado (requiere pacman, dnf, apt-get o zypper)." >&2
                 return 1
                 ;;
         esac
@@ -128,6 +150,14 @@ aula_pkg_install() {
             fi
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${pkgs[@]}" >/dev/null
             ;;
+        zypper)
+            if ! zypper --non-interactive --gpg-auto-import-keys install --no-recommends "${pkgs[@]}" >/dev/null 2>&1; then
+                local _zp
+                for _zp in "${pkgs[@]}"; do
+                    zypper --non-interactive --gpg-auto-import-keys install --no-recommends "$_zp" >/dev/null 2>&1 || true
+                done
+            fi
+            ;;
     esac
 }
 
@@ -137,6 +167,13 @@ aula_pkg_upgrade() {
         pacman) pacman -Syu --noconfirm ;;
         dnf)    dnf upgrade -y ;;
         apt)    DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y ;;
+        zypper)
+            if grep -qi "tumbleweed" /etc/os-release 2>/dev/null; then
+                zypper --non-interactive dup
+            else
+                zypper --non-interactive update
+            fi
+            ;;
         *)      echo "Gestor no soportado para actualización." >&2; return 1 ;;
     esac
 }
@@ -145,7 +182,9 @@ aula_configure_nss_mdns() {
     [ -f /etc/nsswitch.conf ] || return 0
     if ! grep -qE '^hosts:.*mdns(4)?_minimal' /etc/nsswitch.conf; then
         local mod_name="mdns4_minimal"
-        [ "$AULA_PKG_MGR" = "pacman" ] && mod_name="mdns_minimal"
+        if [ "$AULA_PKG_MGR" = "pacman" ] || [ "$AULA_PKG_MGR" = "zypper" ]; then
+            mod_name="mdns_minimal"
+        fi
         sed -i -E "s/^hosts:[[:space:]]*mymachines[[:space:]]+/hosts: mymachines ${mod_name} [NOTFOUND=return] /; t; s/^hosts:[[:space:]]*files[[:space:]]+/hosts: files ${mod_name} [NOTFOUND=return] /" /etc/nsswitch.conf
     fi
 }
@@ -180,6 +219,14 @@ aula_debloat_and_school_apps() {
                 pacman -Qq "$pkg" >/dev/null 2>&1 && rem+=("$pkg")
             done
             [ "${#rem[@]}" -gt 0 ] && pacman -Rns --noconfirm "${rem[@]}" >/dev/null 2>&1 || true
+            ;;
+        zypper)
+            local -a zrem=()
+            local zpkg
+            for zpkg in akonadi-server kmail korganizer kaddressbook kontact akregator neochat elisa dragonplayer kamoso ktorrent krdc krfb kmahjongg kmines kpat; do
+                rpm -q "$zpkg" >/dev/null 2>&1 && zrem+=("$zpkg")
+            done
+            [ "${#zrem[@]}" -gt 0 ] && zypper --non-interactive remove --clean-deps "${zrem[@]}" >/dev/null 2>&1 || true
             ;;
     esac
 

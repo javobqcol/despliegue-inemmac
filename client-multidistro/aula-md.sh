@@ -92,19 +92,19 @@ gum style \
     --padding "1 3" \
     --border-foreground 39 \
     "CONSOLA MULTI-DISTRO (BETA) — ${SCHOOL_NAME}" \
-    "Arch (pacman) • Fedora KDE (dnf) • Debian/Kubuntu KDE (apt)" \
+    "Arch (pacman) • Fedora KDE (dnf) • Debian/Kubuntu KDE (apt) • openSUSE KDE (zypper)" \
     "Usa ↑/↓ para moverte • Espacio o x para marcar • Enter para confirmar"
 
 ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
     "0. Unir equipo al dominio Active Directory (sin AUR/yay)" \
-    "1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL, Gwenview, Okular)" \
+    "1. Aplicar configuración base y rendimiento (SDDM, Avahi, ZRAM zstd, Btrfs, I/O, WoL)" \
     "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
     "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
     "4. Sincronizar GPO AD e inventario (Cockpit)" \
-    "5. Limpiar bloatware (Akonadi/KMail/extras) + suite escolar (LibreOffice, Krita, Chrome)" \
+    "5. Limpiar bloatware (Akonadi/KMail/extras) + suite escolar (Chromium, Firefox, LibreOffice, Krita, Inkscape)" \
     "6. Instalar clave SSH (ed25519) para conexión rápida" \
     "7. Sincronizar token de seguridad API (X-Aula-Token)" \
-    "8. Actualizar paquetes del sistema (pacman / dnf / apt)" \
+    "8. Actualizar paquetes del sistema (pacman / dnf / apt / zypper)" \
     "9. Reiniciar equipos seleccionados" \
     "10. Apagar equipos seleccionados" || true)
 

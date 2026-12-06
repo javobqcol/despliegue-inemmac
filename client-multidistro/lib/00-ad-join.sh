@@ -186,6 +186,14 @@ case "$AULA_PKG_MGR" in
             DEBIAN_FRONTEND=noninteractive pam-auth-update --enable sss mkhomedir >/dev/null 2>&1 || true
         fi
         ;;
+    zypper)
+        # openSUSE (Tumbleweed / Leap): pam-config oficial
+        if command -v pam-config >/dev/null 2>&1; then
+            pam-config --add --sss >/dev/null 2>&1 || true
+            pam-config --add --mkhomedir >/dev/null 2>&1 || true
+            pam-config --update >/dev/null 2>&1 || true
+        fi
+        ;;
     pacman)
         if [ -f /etc/pam.d/system-auth ]; then
             cp -n /etc/pam.d/system-auth /etc/pam.d/system-auth.pre-aula-ad 2>/dev/null || true
