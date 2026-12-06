@@ -54,7 +54,8 @@ aula_pkg_install() {
                     ad_join)     pkgs+=(samba krb5 sssd openldap cyrus-sasl-gssapi) ;;
                     gwenview)    pkgs+=(gwenview) ;;
                     okular)      pkgs+=(okular) ;;
-                    school_apps) pkgs+=(konsole dolphin gwenview okular krita libreoffice-fresh libreoffice-fresh-es flatpak) ;;
+                    zram)        pkgs+=(zram-generator pacman-contrib) ;;
+                    school_apps) pkgs+=(chromium firefox firefox-i18n-es-es libreoffice-still libreoffice-still-es ttf-liberation ttf-dejavu noto-fonts krita kolourpaint inkscape gimp vlc gwenview okular) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
@@ -73,7 +74,8 @@ aula_pkg_install() {
                     ad_join)     pkgs+=(samba-common-tools krb5-workstation sssd sssd-ad sssd-tools oddjob oddjob-mkhomedir authselect) ;;
                     gwenview)    pkgs+=(gwenview) ;;
                     okular)      pkgs+=(okular) ;;
-                    school_apps) pkgs+=(konsole dolphin gwenview okular krita libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-langpack-es flatpak) ;;
+                    zram)        pkgs+=(zram-generator) ;;
+                    school_apps) pkgs+=(chromium firefox firefox-langpacks libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-langpack-es krita kolourpaint inkscape gimp vlc gwenview okular) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;
@@ -92,7 +94,8 @@ aula_pkg_install() {
                     ad_join)     pkgs+=(samba-common-bin krb5-user sssd sssd-ad sssd-tools libpam-sss libnss-sss) ;;
                     gwenview)    pkgs+=(gwenview) ;;
                     okular)      pkgs+=(okular) ;;
-                    school_apps) pkgs+=(konsole dolphin gwenview okular krita libreoffice libreoffice-l10n-es flatpak) ;;
+                    zram)        pkgs+=(systemd-zram-generator) ;;
+                    school_apps) pkgs+=(chromium firefox-esr firefox-esr-l10n-es-es libreoffice libreoffice-l10n-es krita kolourpaint inkscape gimp vlc gwenview okular) ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;

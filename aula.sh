@@ -57,7 +57,8 @@ for mod in \
     "02-gpo-kde.sh" \
     "03-vigia.sh" \
     "04-gpo-ad.sh" \
-    "05-ssh-runner.sh"
+    "05-ssh-runner.sh" \
+    "06-software-aula.sh"
 do
     # shellcheck source=/dev/null
     source "${LIB_DIR}/${mod}"
@@ -80,7 +81,7 @@ gum style \
 
 ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓] " \
     "0. Unir equipo al dominio Active Directory (sin AUR/yay)" \
-    "1. Aplicar configuración base del laboratorio (SDDM, Avahi, ZRAM, WoL)" \
+    "1. Aplicar configuración base y rendimiento (SDDM, Avahi, ZRAM zstd, Btrfs, I/O, WoL)" \
     "2. Aplicar políticas KDE (GPO) a usuarios de dominio" \
     "3. Instalar monitor de pantallas en vivo (Aula Vigía)" \
     "4. Sincronizar GPO AD e inventario (Cockpit)" \
@@ -88,7 +89,8 @@ ACCIONES=$(gum choose --no-limit --cursor-prefix "[ ] " --selected-prefix "[✓]
     "6. Sincronizar token de seguridad API (X-Aula-Token)" \
     "7. Actualizar paquetes del sistema (pacman -Syu)" \
     "8. Reiniciar equipos seleccionados" \
-    "9. Apagar equipos seleccionados" || true)
+    "9. Apagar equipos seleccionados" \
+    "10. Instalar software de aula (Chromium, Firefox ES, LibreOffice, Krita, KolourPaint, Inkscape, GIMP, VLC)" || true)
 
 if [ -z "$ACCIONES" ]; then
     gum style --foreground 196 "No seleccionaste ninguna tarea. Saliendo."
@@ -261,6 +263,7 @@ EOF_TOK_INST
         7.*) echo 'echo "Actualizando sistema..."; pacman -Syu --noconfirm' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         8.*) echo 'echo "Reiniciando equipo..."; nohup reboot >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
         9.*) echo 'echo "Apagando equipo..."; nohup poweroff >/dev/null 2>&1 &' >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
+        10.*) payload_software_aula >> "$SCRIPT_FINAL"; HAS_REMOTE_PAYLOAD=1 ;;
     esac
 done <<< "$ACCIONES"
 

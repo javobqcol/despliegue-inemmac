@@ -10,8 +10,8 @@ DOMAIN="${DOMAIN:-ad.colegio.lan}"
 REALM="${REALM:-${DOMAIN^^}}"
 DC_FQDN="${DC_FQDN:-dc01.${DOMAIN}}"
 echo "[$EQ_NAME] Aplicando políticas KDE (GPO) y desactivando KWallet..."
-mkdir -p /etc/xdg /etc/skel/.var/app/com.google.Chrome/config /etc/opt/chrome/policies/managed
-find /etc/opt/chrome -type d -exec chmod 755 {} +
+mkdir -p /etc/xdg /etc/skel/.config /etc/skel/.var/app/com.google.Chrome/config /etc/opt/chrome/policies/managed /etc/chromium/policies/managed
+find /etc/opt/chrome /etc/chromium -type d -exec chmod 755 {} +
 
 rm -f /etc/xdg/kdeglobals /etc/xdg/plasmashellrc
 
@@ -22,6 +22,8 @@ First Use=false
 EOF_WALLET
 
 printf '%s\n' "--password-store=basic" > /etc/skel/.var/app/com.google.Chrome/config/chrome-flags.conf
+printf '%s\n' "--password-store=basic" > /etc/skel/.config/chromium-flags.conf
+printf '%s\n' "--password-store=basic" > /etc/skel/.config/chrome-flags.conf
 
 if command -v flatpak >/dev/null 2>&1; then
   flatpak override --system \
@@ -39,8 +41,10 @@ for hdir in /home/*; do
     gid_h=$(id -g "$uname_h")
     mkdir -p "$hdir/.var/app/com.google.Chrome/config" "$hdir/.config"
     printf '%s\n' "--password-store=basic" > "$hdir/.var/app/com.google.Chrome/config/chrome-flags.conf"
+    printf '%s\n' "--password-store=basic" > "$hdir/.config/chromium-flags.conf"
+    printf '%s\n' "--password-store=basic" > "$hdir/.config/chrome-flags.conf"
     cp -f /etc/xdg/kwalletrc "$hdir/.config/kwalletrc"
-    chown -R "$uid_h:$gid_h" "$hdir/.var" "$hdir/.config/kwalletrc" 2>/dev/null || true
+    chown -R "$uid_h:$gid_h" "$hdir/.var" "$hdir/.config/kwalletrc" "$hdir/.config/chromium-flags.conf" "$hdir/.config/chrome-flags.conf" 2>/dev/null || true
   fi
 done
 

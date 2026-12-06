@@ -43,7 +43,7 @@ localectl set-keymap "$KEYMAP_CONSOLE" 2>/dev/null || true
 localectl set-x11-keymap "$KEYMAP_X11" 2>/dev/null || true
 localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 
-aula_pkg_install sddm avahi earlyoom ethtool gwenview okular
+aula_pkg_install sddm avahi earlyoom ethtool gwenview okular zram
 aula_configure_nss_mdns
 systemctl enable --now avahi-daemon.service 2>/dev/null || true
 
@@ -74,7 +74,19 @@ EOF_WOL_SVC
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable --now aula-wol.service 2>/dev/null || true
 
-# Optimización de memoria para portátiles de 4 GB RAM con ZRAM + swap de respaldo en HDD
+# Optimización de memoria y disco para portátiles (ZRAM zstd + anti-tirones + Btrfs + I/O scheduler)
+if [ ! -f /etc/systemd/zram-generator.conf ] && [ ! -f /usr/lib/systemd/zram-generator.conf ]; then
+    cat << 'EOF_ZRAM_GEN' > /etc/systemd/zram-generator.conf
+[zram0]
+zram-size = min(ram, 4096)
+compression-algorithm = zstd
+swap-priority = 100
+EOF_ZRAM_GEN
+    systemctl daemon-reload 2>/dev/null || true
+    swapon --show=NAME 2>/dev/null | grep -q zram0 || systemctl start systemd-zram-setup@zram0.service 2>/dev/null || true
+    echo "[$EQ_NAME] ✔ ZRAM (zstd, hasta 4 GB) configurado y activo."
+fi
+
 cat << 'EOF_ZRAM_SYSCTL' > /etc/sysctl.d/99-aula-zram.conf
 # Evitar leer 8 páginas por consulta en ZRAM (ahorra CPU en Celeron)
 vm.page-cluster = 0
@@ -83,8 +95,107 @@ vm.swappiness = 80
 # Reclamo de memoria más fluido sin micro-congelamientos
 vm.watermark_boost_factor = 0
 vm.watermark_scale_factor = 125
+# Evitar congelamientos por volcado masivo a disco en HDD/4 GB RAM
+vm.dirty_ratio = 10
+vm.dirty_background_ratio = 3
+# Mantener metadatos de archivos (inodes/dentries) más tiempo en RAM
+vm.vfs_cache_pressure = 50
 EOF_ZRAM_SYSCTL
 sysctl --system >/dev/null 2>&1 || true
+
+# Planificador de disco óptimo según hardware (NVMe=none, SSD=mq-deadline, HDD=bfq)
+mkdir -p /etc/udev/rules.d
+cat << 'EOF_IOSCHED' > /etc/udev/rules.d/60-aula-iosched.rules
+ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="none"
+ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+EOF_IOSCHED
+udevadm control --reload-rules 2>/dev/null || true
+udevadm trigger --subsystem-match=block 2>/dev/null || true
+
+# Evitar que volcados de memoria (coredumps) o logs llenen el disco
+mkdir -p /etc/systemd/coredump.conf.d /etc/systemd/journald.conf.d
+cat << 'EOF_NOCOREDUMP' > /etc/systemd/coredump.conf.d/99-aula-nocoredump.conf
+[Coredump]
+Storage=none
+ProcessSizeMax=0
+EOF_NOCOREDUMP
+cat << 'EOF_JRNL_SIZE' > /etc/systemd/journald.conf.d/99-aula-size.conf
+[Journal]
+SystemMaxUse=100M
+MaxRetentionSec=14day
+EOF_JRNL_SIZE
+systemctl enable fstrim.timer 2>/dev/null || true
+systemctl enable paccache.timer 2>/dev/null || true
+
+# Optimización segura de particiones Btrfs en /etc/fstab (noatime, compress=zstd:1, space_cache=v2 y discard=async en SSD)
+if [ -f /etc/fstab ] && grep -qE '^[^#].*\bbtrfs\b' /etc/fstab; then
+    cp -n /etc/fstab /etc/fstab.pre-aula-perf 2>/dev/null || true
+    python3 - << 'PYBTRFS' || true
+import os, shutil, subprocess
+from pathlib import Path
+
+fstab = Path("/etc/fstab")
+backup = Path("/etc/fstab.pre-aula-perf")
+orig = fstab.read_text(encoding="utf-8")
+
+def is_ssd_mount(mnt: str) -> bool:
+    try:
+        src = subprocess.check_output(["findmnt", "-n", "-o", "SOURCE", mnt], text=True, stderr=subprocess.DEVNULL).strip()
+        src = src.split("[", 1)[0]
+        if not src.startswith("/dev/"):
+            return False
+        rota = subprocess.check_output(["lsblk", "-ndo", "ROTA", src], text=True, stderr=subprocess.DEVNULL).strip()
+        return rota == "0"
+    except Exception:
+        return False
+
+new_lines = []
+changed = False
+btrfs_mounts = []
+for line in orig.splitlines():
+    s = line.strip()
+    if not s or s.startswith("#"):
+        new_lines.append(line)
+        continue
+    parts = line.split()
+    if len(parts) < 4 or parts[2] != "btrfs":
+        new_lines.append(line)
+        continue
+    mnt = parts[1]
+    opts = [o for o in parts[3].split(",") if o]
+    orig_opts = list(opts)
+    opts = [o for o in opts if o not in ("relatime", "atime", "strictatime", "noatime")]
+    opts.append("noatime")
+    if not any(o.startswith("compress=") or o.startswith("compress-force=") or o == "compress" for o in opts):
+        opts.append("compress=zstd:1")
+    if not any(o.startswith("space_cache") or o == "nospace_cache" for o in opts):
+        opts.append("space_cache=v2")
+    if is_ssd_mount(mnt) and not any(o.startswith("discard") for o in opts):
+        opts.append("discard=async")
+    if opts != orig_opts:
+        changed = True
+        parts[3] = ",".join(opts)
+        new_lines.append("\t".join(parts))
+        btrfs_mounts.append(mnt)
+    else:
+        new_lines.append(line)
+
+if changed:
+    tmp = Path("/etc/.fstab.aula.tmp")
+    tmp.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, fstab)
+    chk = subprocess.run(["findmnt", "--verify", "--tab-file", str(fstab)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if chk.returncode != 0 and backup.is_file():
+        shutil.copy2(backup, fstab)
+        print("[BTRFS] AVISO: validación de fstab falló; respaldo restaurado sin cambios.")
+    else:
+        for m in btrfs_mounts:
+            subprocess.run(["mount", "-o", "remount,noatime,compress=zstd:1", m], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        print(f"[BTRFS] ✔ Opciones optimizadas (noatime, compress=zstd:1, space_cache=v2) en: {', '.join(btrfs_mounts)}")
+PYBTRFS
+fi
 
 # Protección anti-congelamiento: mata pestañas pesadas de navegador antes de saturar el disco
 mkdir -p /etc/default
