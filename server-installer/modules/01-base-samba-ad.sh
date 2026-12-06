@@ -189,11 +189,15 @@ EOF_SMB
         printf '[main]\ndns=none\n' > /etc/NetworkManager/conf.d/99-aula-samba-dns.conf
     fi
 
-    # Configurar /etc/resolv.conf apuntando a Samba AD local
+    # Configurar /etc/resolv.conf apuntando a la IP LAN del DC (recomendación oficial Samba Wiki; fallback 127.0.0.1 si aún no tiene DC_IP)
+    local resolv_ns="127.0.0.1"
+    if ip -o -4 addr show 2>/dev/null | grep -qw "${DC_IP}"; then
+        resolv_ns="${DC_IP}"
+    fi
     rm -f /etc/resolv.conf
     cat << EOF_RESOLV > /etc/resolv.conf
 search ${DOMAIN}
-nameserver 127.0.0.1
+nameserver ${resolv_ns}
 EOF_RESOLV
     chmod 0644 /etc/resolv.conf
 
