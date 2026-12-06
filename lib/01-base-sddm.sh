@@ -329,14 +329,25 @@ Rectangle {
             }
         }
 
-        Text {
-            id: hostText
+        Rectangle {
+            id: hostBadge
             anchors.right: parent.right
             visible: root.stationName.length > 0
-            text: root.stationName
-            color: "#38bdf8"
-            font.pixelSize: 15
-            font.bold: true
+            width: hostText.implicitWidth + 28
+            height: hostText.implicitHeight + 12
+            radius: 10
+            color: "#cc0f172a"
+            border.color: "#38bdf8"
+            border.width: 2
+
+            Text {
+                id: hostText
+                anchors.centerIn: parent
+                text: root.stationName.toUpperCase()
+                color: "#38bdf8"
+                font.pixelSize: 28
+                font.bold: true
+            }
         }
     }
 
