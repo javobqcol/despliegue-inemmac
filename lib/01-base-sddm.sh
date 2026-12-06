@@ -305,11 +305,27 @@ Rectangle {
     color: "#0b1120"
 
     property int sessionIndex: (typeof sessionModel !== "undefined" && sessionModel.lastIndex >= 0) ? sessionModel.lastIndex : 0
+    property int waylandPlasmaIndex: -1
     property string stationName: (typeof sddm !== "undefined" && sddm.hostName) ? sddm.hostName : ""
     property string lastAuthError: ""
     property string netState: "checking"
     property string netProbeUrl: "__SERVER_URL_QML__/api/config"
     property var activeXhr: null
+
+    Repeater {
+        model: typeof sessionModel !== "undefined" ? sessionModel : null
+        delegate: Item {
+            visible: false
+            Component.onCompleted: {
+                var f = String(model.file || "").toLowerCase()
+                var n = String(model.name || "").toLowerCase()
+                if (root.waylandPlasmaIndex < 0 && f.indexOf("wayland-sessions") !== -1 && (f.indexOf("plasma") !== -1 || n.indexOf("plasma") !== -1)) {
+                    root.waylandPlasmaIndex = index
+                    root.sessionIndex = index
+                }
+            }
+        }
+    }
 
     function checkServerNet() {
         try {
@@ -663,6 +679,13 @@ Current=${SDDM_THEME_ID}
 RememberLastUser=false
 RememberLastSession=true
 EOF_CONF
+
+for _wl_sess in /usr/share/wayland-sessions/plasmawayland.desktop /usr/share/wayland-sessions/plasma.desktop; do
+    if [ -f "$_wl_sess" ] && [ -f /var/lib/sddm/state.conf ]; then
+        sed -i -E "s|^Session=/usr/share/xsessions/.*|Session=${_wl_sess}|" /var/lib/sddm/state.conf 2>/dev/null || true
+        break
+    fi
+done
 
 systemctl disable plasmalogin.service plasma-login-manager.service gdm.service lightdm.service 2>/dev/null || true
 systemctl enable --force sddm.service
