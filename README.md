@@ -14,11 +14,12 @@
 1. [¿Por qué existe este proyecto?](#por-qué-existe-este-proyecto)
 2. [Arquitectura general](#arquitectura-general)
 3. [Funcionalidades principales](#funcionalidades-principales)
-4. [Guía de instalación y ejecución paso a paso](#guía-de-instalación-y-ejecución-paso-a-paso)
-5. [Apartado técnico detallado](#apartado-técnico-detallado)
-6. [Operación diaria, respaldos y buenas prácticas](#operación-diaria-respaldos-y-buenas-prácticas)
-7. [Cómo ampliar y contribuir al proyecto](#cómo-ampliar-y-contribuir-al-proyecto)
-8. [Licencia](#licencia)
+4. [Probar el proyecto en máquinas virtuales (Laboratorio aislado)](#probar-el-proyecto-en-máquinas-virtuales-laboratorio-aislado)
+5. [Guía de instalación y ejecución paso a paso](#guía-de-instalación-y-ejecución-paso-a-paso)
+6. [Apartado técnico detallado](#apartado-técnico-detallado)
+7. [Operación diaria, respaldos y buenas prácticas](#operación-diaria-respaldos-y-buenas-prácticas)
+8. [Cómo ampliar y contribuir al proyecto](#cómo-ampliar-y-contribuir-al-proyecto)
+9. [Licencia](#licencia)
 
 ---
 
@@ -99,6 +100,35 @@ El servidor instala dos módulos propios en **Cockpit** (`https://<IP-SERVIDOR>:
 - **Política de energía (`disable_sleep`):** desactiva suspensión e hibernación automática en `systemd` y **KDE Plasma 6 PowerDevil** para que ningún portátil se desconecte de la red ni del dominio (con apagado opcional solo de la pantalla tras *N* minutos).
 - **Políticas base de Chrome/Chromium:** bloqueo de incógnito, bloqueo de DevTools (F12), impedir agregar perfiles y forzar SafeSearch/YouTube restringido.
 - **Inventario en vivo:** muestra versión del agente, usuario activo, GPO aplicada, última sincronización y estado por equipo.
+
+---
+
+## Probar el proyecto en máquinas virtuales (Laboratorio aislado)
+
+Antes de llevar Aula Libre a un laboratorio físico real, te recomendamos **probarlo tú mismo en máquinas virtuales** (KVM/`virt-manager` o VirtualBox) con **1 servidor `dc01` (2 GB RAM) + 1 o 2 clientes KDE Plasma 6 (2–4 GB RAM)** sin afectar la red de tu casa u oficina.
+
+La clave para que Active Directory, DNS y DHCP funcionen igual que en un salón real es crear **dos redes virtuales**:
+
+```text
+[ Internet / Tu PC Anfitrión ]
+              │
+   RED 1: Externa / NAT (DHCP del hipervisor)  ← Acceso a Cockpit e internet
+              │ NIC 1 (WAN)
+        ┌─────┴─────┐
+        │   dc01    │  Debian 13 (Samba AD + DNS + DHCP + NAT + Cockpit)
+        └─────┬─────┘
+              │ NIC 2 (LAN fija: 10.0.0.1/24)
+   RED 2: Interna aislada (SIN DHCP del hipervisor)  ← Red privada del aula
+      ┌───────┴───────┐
+      │ 1 sola NIC    │ 1 sola NIC
+  [ LAB-01 ]      [ LAB-02 ]    (Arch, Fedora, Debian/Kubuntu u openSUSE KDE)
+```
+
+- **`dc01` lleva 2 tarjetas de red:** la **Externa (NAT)** para salir a internet y abrir Cockpit desde tu navegador (`https://<IP-externa>:9090`), y la **Interna aislada (sin DHCP)** (`10.0.0.1/24`) donde entrega DHCP, DNS de Active Directory y NAT hacia el laboratorio.
+- **Los clientes (`LAB-01`, `LAB-02`) llevan 1 sola tarjeta** conectada únicamente a la **Red Interna aislada**, para que dependan al 100 % de `dc01` y ningún router casero pise el DNS/DHCP.
+- **No necesitas una tercera VM de administración:** puedes clonar el repositorio y lanzar `./aula.sh` o `./client-multidistro/aula-md.sh` directamente desde `dc01`.
+
+👉 **Lee la guía completa paso a paso (KVM y VirtualBox + recorrido de pruebas en 5 minutos):** [docs/GUIA-PRUEBAS-VM.md](docs/GUIA-PRUEBAS-VM.md)
 
 ---
 
