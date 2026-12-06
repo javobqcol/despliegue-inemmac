@@ -6,6 +6,7 @@
 #   • Arch Linux / EndeavourOS (pacman)
 #   • Fedora KDE Spin (dnf + SELinux restorecon)
 #   • Debian 13 KDE / Kubuntu (apt)
+#   • openSUSE Leap 16 / Tumbleweed KDE (zypper + pam-config + SELinux)
 #
 # Completamente aislado de ../aula.sh (producción Arch intacta).
 # Comparte ../aula.conf, ../aula.token y ../files/ automáticamente.
@@ -40,7 +41,10 @@ SDDM_THEME_ID="${SDDM_THEME_ID:-aula-libre}"
 AGENTE_VER="${AGENTE_VER:-2.5-gpo-md}"
 PACMAN_CACHE_URL="${PACMAN_CACHE_URL:-}"
 
-if [ -r "${REPO_ROOT}/aula.conf" ]; then
+if [ -r "${SCRIPT_DIR}/aula.conf" ]; then
+    # shellcheck source=/dev/null
+    source "${SCRIPT_DIR}/aula.conf"
+elif [ -r "${REPO_ROOT}/aula.conf" ]; then
     # shellcheck source=/dev/null
     source "${REPO_ROOT}/aula.conf"
 else
@@ -151,7 +155,7 @@ fi
 
 RESUMEN_TAREAS=$(sed 's/^/  /' <<< "$ACCIONES")
 gum style --border normal --padding "0 2" --border-foreground 39 \
-    "Modo: Multi-Distro (Arch / Fedora / Debian-Kubuntu KDE)" \
+    "Modo: Multi-Distro (Arch / Fedora / Debian-Kubuntu / openSUSE KDE)" \
     "Servidor: ${SERVER_URL} (${DOMAIN})" \
     "Usuario SSH: ${SSH_USER}" \
     "Tareas elegidas:" \

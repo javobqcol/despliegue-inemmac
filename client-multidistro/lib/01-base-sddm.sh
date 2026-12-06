@@ -47,6 +47,10 @@ localectl set-locale "LANG=${LOCALE}" 2>/dev/null || true
 aula_pkg_install sddm avahi earlyoom ethtool gwenview okular zram
 aula_configure_nss_mdns
 systemctl enable --now avahi-daemon.service 2>/dev/null || true
+if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
+    firewall-cmd --permanent --add-service=ssh --add-service=mdns >/dev/null 2>&1 || true
+    firewall-cmd --reload >/dev/null 2>&1 || true
+fi
 
 # Habilitar Wake-on-LAN (Magic Packet) en tarjetas Ethernet cableadas al arrancar
 cat << 'EOF_WOL_SH' > /usr/local/bin/aula-enable-wol.sh

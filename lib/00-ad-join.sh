@@ -150,6 +150,9 @@ services = nss, pam
 
 [domain/${DOMAIN}]
 ad_domain = ${DOMAIN}
+# Fijar DC explícito evita que c-ares 1.34+ (RFC 3597) rechace respuestas SRV del DNS interno de Samba AD
+ad_server = ${DC_FQDN}
+krb5_server = ${DC_FQDN}
 krb5_realm = ${REALM}
 realmd_tags = manages-system joined-with-samba
 cache_credentials = True
@@ -247,10 +250,13 @@ systemctl enable --now sssd.service
 systemctl restart sssd.service
 sleep 2
 
-if kinit -k "${TARGET_EQ_UP}\$@${REALM}" >/dev/null 2>&1; then
-    kdestroy >/dev/null 2>&1 || true
+_JOIN_CC="/tmp/krb5cc_aula_join_$$"
+if KRB5CCNAME="FILE:${_JOIN_CC}" kinit -k "${TARGET_EQ_UP}\$@${REALM}" >/dev/null 2>&1; then
+    KRB5CCNAME="FILE:${_JOIN_CC}" kdestroy >/dev/null 2>&1 || true
+    rm -f "$_JOIN_CC"
     echo "[$TARGET_EQ_UP] ✔ Ticket Kerberos de máquina (${TARGET_EQ_UP}\$@${REALM}) verificado."
 else
+    rm -f "$_JOIN_CC"
     echo "[$TARGET_EQ_UP] AVISO: kinit de máquina aún no validó (revisa DNS/hora tras reiniciar)."
 fi
 
