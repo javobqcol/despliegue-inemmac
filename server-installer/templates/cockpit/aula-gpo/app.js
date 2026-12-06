@@ -96,7 +96,8 @@ const TREE_BY_SCOPE = {
         { key: "kcm_powerdevil", code: "kcm_powerdevilprofilesconfig=false", title: "Ocultar gestión de Energía y Suspensión", desc: "Evita cambios en tiempos de apagado o suspensión" },
         { key: "kcm_users", code: "kcm_users=false", title: "Ocultar módulo de Usuarios", desc: "Bloquea el acceso a cuentas y avatares del sistema" },
         { key: "kcm_keys", code: "kcm_keys=false", title: "Ocultar Atajos Globales de Plasma", desc: "Impide alterar atajos del gestor de ventanas" },
-        { key: "kcm_autostart", code: "kcm_autostart=false", title: "Ocultar Autoarranque de aplicaciones", desc: "Evita que agreguen scripts al inicio de sesión" }
+        { key: "kcm_autostart", code: "kcm_autostart=false", title: "Ocultar Autoarranque de aplicaciones", desc: "Evita que agreguen scripts al inicio de sesión" },
+        { key: "disable_discover", code: "xdg:hide-discover/kdeconnect", title: "Ocultar tienda Discover y avisos de actualización", desc: "Oculta Discover y KDE Connect solo para este perfil sin desinstalar ni borrar archivos del sistema (reversible)" }
       ]
     },
     {
@@ -197,7 +198,7 @@ const TREE_BY_SCOPE = {
       title: "Rendimiento Gráfico, Fondos y Notificaciones",
       open: true,
       items: [
-        { key: "disable_discover", code: "autostart:discover/kdeconnect", title: "Desactivar Discover y KDE Connect", desc: "Evita avisos de actualizaciones y emparejamiento móvil en clase" },
+        { key: "disable_discover", code: "xdg:hide-discover/kdeconnect", title: "Ocultar Discover y KDE Connect por defecto en el equipo", desc: "Oculta la tienda Discover y avisos de actualización sin borrar archivos del sistema (puede habilitarse por GPO de usuario, ej. Docentes)" },
         { key: "kwin_low_effects", code: "kwinrc:Plugins=false", title: "Modo ligero del compositor KWin", desc: "Desactiva desenfoques y animaciones pesadas" },
         {
           key: "sddm_login_wallpaper",

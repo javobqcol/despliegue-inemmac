@@ -354,7 +354,6 @@ DEFAULT_GPOS = {
         "rules": {
             "disable_tty": True,
             "disable_baloo": True,
-            "disable_discover": True,
             "kwin_low_effects": True,
             "disable_faillock": True,
             "disable_sleep": True,
@@ -386,6 +385,7 @@ DEFAULT_GPOS = {
             "kcm_powerdevil": True,
             "kcm_users": True,
             "kcm_autostart": True,
+            "disable_discover": True,
             "block_incognito": True,
             "block_add_person": True,
             "safe_search": True,
@@ -420,6 +420,7 @@ DEFAULT_GPOS = {
             "kcm_users": False,
             "kcm_keys": False,
             "kcm_autostart": False,
+            "disable_discover": False,
             "block_incognito": False,
             "block_devtools": False,
             "block_add_person": False,

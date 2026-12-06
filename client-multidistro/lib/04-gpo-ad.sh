@@ -154,6 +154,47 @@ elif apps_dir.is_dir():
     for df in TERMINAL_DESKTOPS:
         (apps_dir / df).unlink(missing_ok=True)
 
+DISCOVER_APPS = (
+    "org.kde.discover.desktop",
+    "org.kde.discover.urlhandler.desktop",
+    "org.kde.discover.apt.urlhandler.desktop",
+    "org.kde.discover.flatpak.urlhandler.desktop",
+    "org.kde.discover.snap.urlhandler.desktop",
+)
+DISCOVER_AUTOSTART = (
+    "org.kde.discover.notifier.desktop",
+    "org.kde.kdeconnect.daemon.desktop",
+)
+autostart_dir = udir / "autostart"
+if rules.get("disable_discover") is True:
+    (udir / "share").mkdir(parents=True, exist_ok=True)
+    os.chown(udir / "share", 0, gid)
+    os.chmod(udir / "share", 0o750)
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    os.chown(apps_dir, 0, gid)
+    os.chmod(apps_dir, 0o750)
+    autostart_dir.mkdir(parents=True, exist_ok=True)
+    os.chown(autostart_dir, 0, gid)
+    os.chmod(autostart_dir, 0o750)
+    hide_disc = "[Desktop Entry]\nType=Application\nName=Discover\nHidden=true\nNoDisplay=true\n"
+    for df in DISCOVER_APPS:
+        dp = apps_dir / df
+        dp.write_text(hide_disc, encoding="utf-8")
+        os.chown(dp, 0, gid)
+        os.chmod(dp, 0o640)
+    for df in DISCOVER_AUTOSTART:
+        dp = autostart_dir / df
+        dp.write_text(hide_disc, encoding="utf-8")
+        os.chown(dp, 0, gid)
+        os.chmod(dp, 0o640)
+else:
+    if apps_dir.is_dir():
+        for df in DISCOVER_APPS:
+            (apps_dir / df).unlink(missing_ok=True)
+    if autostart_dir.is_dir():
+        for df in DISCOVER_AUTOSTART:
+            (autostart_dir / df).unlink(missing_ok=True)
+
 # Limpieza de Descargas y Papelera SOLO al iniciar sesión (nunca durante la clase)
 if rules.get("clean_downloads_on_login") is True:
     try:
@@ -573,10 +614,8 @@ if flag("disable_baloo"):
     with open("/etc/xdg/baloofilerc", "w", encoding="utf-8") as f:
         f.write("[Basic Settings]\nIndexing-Enabled=false\n")
 
-if flag("disable_discover"):
-    for p in ("/etc/xdg/autostart/org.kde.discover.notifier.desktop", "/usr/share/applications/org.kde.discover.desktop"):
-        if os.path.exists(p):
-            os.remove(p)
+# disable_discover se aplica de forma no destructiva y reversible por usuario en sync_kde_kiosk_rules() y --pam
+# (nunca se borra /usr/share/applications/org.kde.discover.desktop para respetar perfiles exentos como Docentes).
 
 if flag("kwin_low_effects"):
     os.makedirs("/etc/xdg", exist_ok=True)
@@ -1133,6 +1172,49 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
     elif apps_dir.is_dir():
         for df in terminal_desktops:
             (apps_dir / df).unlink(missing_ok=True)
+
+    discover_apps = (
+        "org.kde.discover.desktop",
+        "org.kde.discover.urlhandler.desktop",
+        "org.kde.discover.apt.urlhandler.desktop",
+        "org.kde.discover.flatpak.urlhandler.desktop",
+        "org.kde.discover.snap.urlhandler.desktop",
+    )
+    discover_autostart = (
+        "org.kde.discover.notifier.desktop",
+        "org.kde.kdeconnect.daemon.desktop",
+    )
+    autostart_dir = udir / "autostart"
+    if rules_dict.get("disable_discover") is True:
+        (udir / "share").mkdir(parents=True, exist_ok=True)
+        os.chown(udir / "share", 0, gid)
+        os.chmod(udir / "share", 0o750)
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        os.chown(apps_dir, 0, gid)
+        os.chmod(apps_dir, 0o750)
+        autostart_dir.mkdir(parents=True, exist_ok=True)
+        os.chown(autostart_dir, 0, gid)
+        os.chmod(autostart_dir, 0o750)
+        hide_disc = "[Desktop Entry]\nType=Application\nName=Discover\nHidden=true\nNoDisplay=true\n"
+        for df in discover_apps:
+            dp = apps_dir / df
+            if not dp.is_file() or dp.read_text(encoding="utf-8", errors="ignore") != hide_disc:
+                dp.write_text(hide_disc, encoding="utf-8")
+                os.chown(dp, 0, gid)
+                os.chmod(dp, 0o640)
+        for df in discover_autostart:
+            dp = autostart_dir / df
+            if not dp.is_file() or dp.read_text(encoding="utf-8", errors="ignore") != hide_disc:
+                dp.write_text(hide_disc, encoding="utf-8")
+                os.chown(dp, 0, gid)
+                os.chmod(dp, 0o640)
+    else:
+        if apps_dir.is_dir():
+            for df in discover_apps:
+                (apps_dir / df).unlink(missing_ok=True)
+        if autostart_dir.is_dir():
+            for df in discover_autostart:
+                (autostart_dir / df).unlink(missing_ok=True)
 
 
 # Aplicar fondo de inicio de sesión SDDM (/usr/local/share/backgrounds/sddm-login.jpg) vía API HTTP/HTTPS
