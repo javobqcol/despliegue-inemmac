@@ -136,18 +136,12 @@ aula_pkg_install() {
 
     [ "${#pkgs[@]}" -eq 0 ] && return 0
 
+    aula_pkg_unlock
     case "$AULA_PKG_MGR" in
         pacman)
-            systemctl is-active --quiet packagekit.service 2>/dev/null && systemctl stop packagekit.service >/dev/null 2>&1 || true
-            if [ -f /var/lib/pacman/db.lck ]; then
-                local _w=0
-                while pgrep -x pacman >/dev/null 2>&1 && [ "$_w" -lt 60 ]; do sleep 2; _w=$((_w + 2)); done
-                [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1 && rm -f /var/lib/pacman/db.lck
-            fi
             if ! pacman -S --noconfirm --needed "${pkgs[@]}" >/dev/null; then
                 if [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1; then
-                    systemctl stop packagekit.service >/dev/null 2>&1 || true
-                    rm -f /var/lib/pacman/db.lck
+                    aula_pkg_unlock
                     pacman -S --noconfirm --needed "${pkgs[@]}" >/dev/null
                 else
                     return 1
@@ -160,15 +154,16 @@ aula_pkg_install() {
             ;;
         apt)
             if [ "$AULA_APT_UPDATED" = "0" ]; then
-                DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 || true
+                DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq >/dev/null 2>&1 || true
                 AULA_APT_UPDATED=1
             fi
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${pkgs[@]}" >/dev/null
+            DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq "${pkgs[@]}" >/dev/null
             ;;
         zypper)
             if ! zypper --non-interactive --gpg-auto-import-keys install --no-recommends "${pkgs[@]}" >/dev/null 2>&1; then
                 local _zp
                 for _zp in "${pkgs[@]}"; do
+                    aula_pkg_unlock
                     zypper --non-interactive --gpg-auto-import-keys install --no-recommends "$_zp" >/dev/null 2>&1 || true
                 done
             fi
@@ -176,12 +171,54 @@ aula_pkg_install() {
     esac
 }
 
+aula_pkg_unlock() {
+    # Detener PackageKit (Discover) que bloquea libalpm/zypp/dnf/dpkg sin aparecer como proceso principal
+    systemctl is-active --quiet packagekit.service 2>/dev/null && systemctl stop packagekit.service >/dev/null 2>&1 || true
+    local _w=0
+    case "$AULA_PKG_MGR" in
+        pacman)
+            if [ -f /var/lib/pacman/db.lck ]; then
+                while pgrep -x pacman >/dev/null 2>&1 && [ "$_w" -lt 60 ]; do sleep 2; _w=$((_w + 2)); done
+                [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1 && rm -f /var/lib/pacman/db.lck
+            fi
+            ;;
+        dnf)
+            while pgrep -x 'dnf|dnf5' >/dev/null 2>&1 && [ "$_w" -lt 60 ]; do sleep 2; _w=$((_w + 2)); done
+            if [ -f /var/cache/dnf/metadata_lock.pid ]; then
+                local _dpid
+                _dpid=$(tr -dc '0-9' < /var/cache/dnf/metadata_lock.pid 2>/dev/null || true)
+                if [ -z "$_dpid" ] || ! kill -0 "$_dpid" 2>/dev/null; then
+                    rm -f /var/cache/dnf/metadata_lock.pid
+                fi
+            fi
+            ;;
+        apt)
+            while pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null 2>&1 && [ "$_w" -lt 60 ]; do sleep 2; _w=$((_w + 2)); done
+            if ! pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null 2>&1; then
+                rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock
+                DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true
+            fi
+            ;;
+        zypper)
+            while pgrep -x zypper >/dev/null 2>&1 && [ "$_w" -lt 60 ]; do sleep 2; _w=$((_w + 2)); done
+            if [ -f /var/run/zypp.pid ]; then
+                local _zpid
+                _zpid=$(tr -dc '0-9' < /var/run/zypp.pid 2>/dev/null || true)
+                if [ -z "$_zpid" ] || ! kill -0 "$_zpid" 2>/dev/null; then
+                    rm -f /var/run/zypp.pid
+                fi
+            fi
+            ;;
+    esac
+}
+
 aula_pkg_upgrade() {
     echo "[$(uname -n | cut -d. -f1)] Actualizando paquetes del sistema (${AULA_PKG_MGR})..."
+    aula_pkg_unlock
     case "$AULA_PKG_MGR" in
         pacman) pacman -Syu --noconfirm ;;
         dnf)    dnf upgrade -y ;;
-        apt)    DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y ;;
+        apt)    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 upgrade -y ;;
         zypper)
             if grep -qi "tumbleweed" /etc/os-release 2>/dev/null; then
                 zypper --non-interactive dup
@@ -209,6 +246,7 @@ aula_debloat_and_school_apps() {
     local h
     h=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
     echo "[$h] === Limpiando bloatware (Akonadi/KDE PIM/extras) e instalando suite escolar ==="
+    aula_pkg_unlock
 
     case "$AULA_PKG_MGR" in
         dnf)
