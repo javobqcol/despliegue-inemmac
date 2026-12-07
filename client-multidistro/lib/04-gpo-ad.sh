@@ -144,7 +144,7 @@ if rules.get("block_terminal_apps") is True:
     apps_dir.mkdir(parents=True, exist_ok=True)
     os.chown(apps_dir, 0, gid)
     os.chmod(apps_dir, 0o750)
-    hide_txt = "[Desktop Entry]\nType=Application\nName=Terminal\nHidden=true\nNoDisplay=true\n"
+    hide_txt = "[Desktop Entry]\nType=Application\nName=Terminal\nExec=/bin/false\nTryExec=/nonexistent\nHidden=true\nNoDisplay=true\n"
     for df in TERMINAL_DESKTOPS:
         dp = apps_dir / df
         dp.write_text(hide_txt, encoding="utf-8")
@@ -180,7 +180,7 @@ if rules.get("disable_discover") is True:
     autostart_dir.mkdir(parents=True, exist_ok=True)
     os.chown(autostart_dir, 0, gid)
     os.chmod(autostart_dir, 0o750)
-    hide_disc = "[Desktop Entry]\nType=Application\nName=Discover\nHidden=true\nNoDisplay=true\n"
+    hide_disc = "[Desktop Entry]\nType=Application\nName=Discover\nExec=/bin/false\nTryExec=/nonexistent\nHidden=true\nNoDisplay=true\n"
     for df in DISCOVER_APPS:
         dp = apps_dir / df
         dp.write_text(hide_disc, encoding="utf-8")
@@ -207,7 +207,7 @@ if rules.get("block_systemsettings") is True:
     apps_dir.mkdir(parents=True, exist_ok=True)
     os.chown(apps_dir, 0, gid)
     os.chmod(apps_dir, 0o750)
-    hide_ss = "[Desktop Entry]\nType=Application\nName=System Settings\nHidden=true\nNoDisplay=true\n"
+    hide_ss = "[Desktop Entry]\nType=Application\nName=System Settings\nExec=/bin/false\nTryExec=/nonexistent\nHidden=true\nNoDisplay=true\n"
     for df in SYSSETTINGS_APPS:
         dp = apps_dir / df
         dp.write_text(hide_ss, encoding="utf-8")
@@ -1184,7 +1184,7 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         apps_dir.mkdir(parents=True, exist_ok=True)
         os.chown(apps_dir, 0, gid)
         os.chmod(apps_dir, 0o750)
-        hide_txt = "[Desktop Entry]\nType=Application\nName=Terminal\nHidden=true\nNoDisplay=true\n"
+        hide_txt = "[Desktop Entry]\nType=Application\nName=Terminal\nExec=/bin/false\nTryExec=/nonexistent\nHidden=true\nNoDisplay=true\n"
         for df in terminal_desktops:
             dp = apps_dir / df
             if not dp.is_file() or dp.read_text(encoding="utf-8", errors="ignore") != hide_txt:
@@ -1221,7 +1221,7 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         autostart_dir.mkdir(parents=True, exist_ok=True)
         os.chown(autostart_dir, 0, gid)
         os.chmod(autostart_dir, 0o750)
-        hide_disc = "[Desktop Entry]\nType=Application\nName=Discover\nHidden=true\nNoDisplay=true\n"
+        hide_disc = "[Desktop Entry]\nType=Application\nName=Discover\nExec=/bin/false\nTryExec=/nonexistent\nHidden=true\nNoDisplay=true\n"
         for df in discover_apps:
             dp = apps_dir / df
             if not dp.is_file() or dp.read_text(encoding="utf-8", errors="ignore") != hide_disc:
@@ -1250,7 +1250,7 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         apps_dir.mkdir(parents=True, exist_ok=True)
         os.chown(apps_dir, 0, gid)
         os.chmod(apps_dir, 0o750)
-        hide_ss = "[Desktop Entry]\nType=Application\nName=System Settings\nHidden=true\nNoDisplay=true\n"
+        hide_ss = "[Desktop Entry]\nType=Application\nName=System Settings\nExec=/bin/false\nTryExec=/nonexistent\nHidden=true\nNoDisplay=true\n"
         for df in syssettings_apps:
             dp = apps_dir / df
             if not dp.is_file() or dp.read_text(encoding="utf-8", errors="ignore") != hide_ss:
