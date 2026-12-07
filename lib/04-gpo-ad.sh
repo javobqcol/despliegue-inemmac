@@ -58,7 +58,7 @@ if [ "${1:-}" = "--pam" ]; then
     PAM_JSON=$(curl "${PAM_CURL[@]}" "${SERVER_URL}/api/gpo?host=${EQ_NAME}&user=${PAM_U}" 2>/dev/null || true)
     if [ -n "$PAM_JSON" ]; then
         PAM_JSON="$PAM_JSON" python3 - "$PAM_U" "$PAM_GID" << 'PYPAMKIOSK' 2>/dev/null || true
-import json, os, pwd, shutil, sys
+import json, os, pwd, re, shutil, sys
 from pathlib import Path
 user, gid = sys.argv[1], int(sys.argv[2])
 rules = (json.loads(os.environ.get("PAM_JSON") or "{}") or {}).get("rules") or {}
@@ -216,6 +216,38 @@ if rules.get("block_systemsettings") is True:
 elif apps_dir.is_dir():
     for df in SYSSETTINGS_APPS:
         (apps_dir / df).unlink(missing_ok=True)
+
+# Materializar scripts de inicio de sesión (Autostart / Usuario) en /run/aula-gpo-ad/xdg/$USER/logon-scripts/
+scripts_dir = udir / "logon-scripts"
+logon_raw = rules.get("logon_scripts") if isinstance(rules.get("logon_scripts"), list) else []
+active_scripts = {}
+for item in logon_raw:
+    if not isinstance(item, dict) or item.get("enabled", True) is False:
+        continue
+    sname = re.sub(r"[^A-Za-z0-9._-]+", "_", str(item.get("name") or "").strip()).strip("._-")[:48]
+    scode = str(item.get("code") or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not sname or not scode.strip():
+        continue
+    if not scode.lstrip().startswith("#!"):
+        scode = "#!/usr/bin/env bash\n" + scode
+    if not scode.endswith("\n"):
+        scode += "\n"
+    active_scripts[f"{sname}.sh"] = scode
+if active_scripts:
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    os.chown(scripts_dir, 0, gid)
+    os.chmod(scripts_dir, 0o750)
+    for fname, scode in active_scripts.items():
+        sp = scripts_dir / fname
+        sp.write_text(scode, encoding="utf-8")
+        os.chown(sp, 0, gid)
+        os.chmod(sp, 0o750)
+    for existing_s in list(scripts_dir.glob("*.sh")):
+        if existing_s.name not in active_scripts:
+            existing_s.unlink(missing_ok=True)
+elif scripts_dir.is_dir():
+    for existing_s in list(scripts_dir.glob("*.sh")):
+        existing_s.unlink(missing_ok=True)
 
 # Limpiar caché ksycoca6 del usuario al abrir sesión para que Kickoff y la barra respeten los overlays XDG desde el primer segundo
 try:
@@ -1274,6 +1306,39 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         for df in syssettings_apps:
             (apps_dir / df).unlink(missing_ok=True)
 
+    # Materializar scripts de inicio de sesión (Autostart / Usuario)
+    scripts_dir = udir / "logon-scripts"
+    logon_raw = rules_dict.get("logon_scripts") if isinstance(rules_dict.get("logon_scripts"), list) else []
+    active_scripts = {}
+    for item in logon_raw:
+        if not isinstance(item, dict) or item.get("enabled", True) is False:
+            continue
+        sname = re.sub(r"[^A-Za-z0-9._-]+", "_", str(item.get("name") or "").strip()).strip("._-")[:48]
+        scode = str(item.get("code") or "").replace("\r\n", "\n").replace("\r", "\n")
+        if not sname or not scode.strip():
+            continue
+        if not scode.lstrip().startswith("#!"):
+            scode = "#!/usr/bin/env bash\n" + scode
+        if not scode.endswith("\n"):
+            scode += "\n"
+        active_scripts[f"{sname}.sh"] = scode
+    if active_scripts:
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+        os.chown(scripts_dir, 0, gid)
+        os.chmod(scripts_dir, 0o750)
+        for fname, scode in active_scripts.items():
+            sp = scripts_dir / fname
+            if not sp.is_file() or sp.read_text(encoding="utf-8", errors="ignore") != scode:
+                sp.write_text(scode, encoding="utf-8")
+                os.chown(sp, 0, gid)
+                os.chmod(sp, 0o750)
+        for existing_s in list(scripts_dir.glob("*.sh")):
+            if existing_s.name not in active_scripts:
+                existing_s.unlink(missing_ok=True)
+    elif scripts_dir.is_dir():
+        for existing_s in list(scripts_dir.glob("*.sh")):
+            existing_s.unlink(missing_ok=True)
+
     # Reconstruir índice ksycoca6 si cambiaron overlays de aplicaciones
     if uid >= 1000 and os.path.exists(f"/run/user/{uid}/bus"):
         try:
@@ -1474,6 +1539,37 @@ EOF_AULA_XDG
 chmod 0644 /etc/profile.d/aula-gpo-xdg.sh
 cp -f /etc/profile.d/aula-gpo-xdg.sh /etc/xdg/plasma-workspace/env/aula-gpo-xdg.sh
 chmod 0644 /etc/xdg/plasma-workspace/env/aula-gpo-xdg.sh
+
+# Lanzador genérico de scripts de inicio de sesión GPO (prioridad mínima CPU/disco, muere al cerrar sesión)
+install -dm755 /etc/xdg/autostart
+cat << 'EOF_LOGON_RUNNER' > /usr/local/bin/aula-gpo-logon-runner.sh
+#!/usr/bin/env bash
+[ "$(id -u)" -ge 1000 ] || exit 0
+DIR="/run/aula-gpo-ad/xdg/${USER}/logon-scripts"
+[ -d "$DIR" ] || exit 0
+shopt -s nullglob
+SCRIPTS=("$DIR"/*.sh)
+[ "${#SCRIPTS[@]}" -gt 0 ] || exit 0
+PRE=()
+command -v nice >/dev/null 2>&1 && PRE+=(nice -n 19)
+command -v ionice >/dev/null 2>&1 && PRE+=(ionice -c 3)
+for s in "${SCRIPTS[@]}"; do
+    [ -f "$s" ] && [ -r "$s" ] || continue
+    "${PRE[@]}" /bin/bash "$s" >/dev/null 2>&1 &
+done
+wait
+EOF_LOGON_RUNNER
+chmod 0755 /usr/local/bin/aula-gpo-logon-runner.sh
+
+cat << 'EOF_LOGON_DESKTOP' > /etc/xdg/autostart/aula-gpo-logon.desktop
+[Desktop Entry]
+Type=Application
+Name=Aula GPO Logon Scripts
+Exec=/usr/local/bin/aula-gpo-logon-runner.sh
+NoDisplay=true
+X-KDE-autostart-phase=2
+EOF_LOGON_DESKTOP
+chmod 0644 /etc/xdg/autostart/aula-gpo-logon.desktop
 
 # Wrappers no destructivos y reversibles por perfil para Discover y Preferencias del Sistema
 # (bloquean ejecución real incluso desde Favoritos cacheados sin afectar a Docentes ni borrar paquetes)

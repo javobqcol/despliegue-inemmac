@@ -91,3 +91,10 @@ th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--bord
 .admin-notice { padding: 12px; border-radius: 8px; background: #451a03; border: 1px solid #d97706; color: #fde68a; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
 .admin-notice p { margin: 0; }
 .admin-notice small { color: #fcd34d; opacity: 0.85; word-break: break-word; }
+.ls-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.ls-item { border: 1px solid #334155; border-radius: 8px; padding: 10px; background: #0f172a; display: flex; flex-direction: column; gap: 8px; }
+.ls-item.is-paused { opacity: 0.68; border-style: dashed; }
+.ls-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ls-head-left { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 180px; }
+.ls-name { flex: 1; min-width: 140px; max-width: 280px; font-weight: 600; font-family: monospace; }
+.ls-code { width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; background: #020617; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 8px; resize: vertical; }

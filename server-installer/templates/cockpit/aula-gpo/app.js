@@ -4,6 +4,7 @@ const wpThumbCache = new Map();
 let state = { gpos: [], links: [], inventory: [], shares: [], wallpapers: [], tree: { ou: [], group: [], user: [] } };
 let currentGpoId = null;
 let currentSharedResources = [];
+let currentLogonScripts = [];
 
 const TREE_BY_SCOPE = {
   user: [
@@ -872,6 +873,10 @@ function renderRuleInputs(scope, rules) {
             wpInp.value = wpSel.value;
             wpInp.classList.add("is-hidden");
             if (previewBox) renderWallpaperPreview(wpInp.value, previewBox, previewMeta);
+            if (wpSel.value && keySel && keySel.value === "unset") {
+              keySel.value = "true";
+              keySel.dispatchEvent(new Event("change"));
+            }
           }
         });
         wpInp.addEventListener("change", () => {
@@ -949,11 +954,137 @@ function renderRuleInputs(scope, rules) {
   container.appendChild(buildSharedResourcesSection(rules.shared_resources));
 
   if (scope === "user") {
+    container.appendChild(buildLogonScriptsSection(rules.logon_scripts));
     const tip = document.createElement("div");
     tip.className = "gpo-tip";
     tip.textContent = "Consejo: las acciones temporales de clase (Modo Evaluación sin internet/USB, bloqueo ¡Atención!, silenciar o apagar equipos) se controlan en tiempo real desde el panel Aula Vigía v2.";
     container.appendChild(tip);
+  } else {
+    currentLogonScripts = [];
   }
+}
+
+function buildLogonScriptsSection(existingScripts) {
+  currentLogonScripts = Array.isArray(existingScripts)
+    ? existingScripts.map(s => ({
+        name: String(s.name || "").trim(),
+        code: String(s.code || ""),
+        enabled: s.enabled !== false
+      })).filter(s => s.name)
+    : [];
+
+  const details = document.createElement("details");
+  details.className = "cat-box";
+  details.open = currentLogonScripts.length > 0;
+
+  const summary = document.createElement("summary");
+  summary.className = "cat-summary";
+  summary.innerHTML = `
+    <span class="cat-title">Scripts de inicio de sesión (Autostart / Usuario)</span>
+    <span class="cat-badge" id="ls_count_badge">0 scripts</span>
+  `;
+
+  const body = document.createElement("div");
+  body.className = "cat-body";
+
+  const intro = document.createElement("div");
+  intro.className = "share-subhead";
+  intro.textContent = "Se ejecutan en segundo plano al iniciar sesión (sin privilegios root y con prioridad mínima nice/ionice). Se acumulan según precedencia de GPO.";
+
+  const listEl = document.createElement("div");
+  listEl.className = "ls-list";
+
+  const addBar = document.createElement("div");
+  addBar.className = "toolbar";
+  addBar.innerHTML = `
+    <div class="field">
+      <label for="ls_new_name">Nombre del script</label>
+      <input type="text" id="ls_new_name" placeholder="ej. respaldo-documentos">
+    </div>
+    <button type="button" id="ls_add_btn" class="sec">+ Agregar script</button>
+  `;
+
+  function updateBadge() {
+    const badge = summary.querySelector("#ls_count_badge");
+    const activeCount = currentLogonScripts.filter(s => s.enabled !== false).length;
+    const pausedCount = currentLogonScripts.length - activeCount;
+    let txt = `${activeCount} ${activeCount === 1 ? "activo" : "activos"}`;
+    if (pausedCount > 0) txt += ` · ${pausedCount} pausado${pausedCount === 1 ? "" : "s"}`;
+    badge.textContent = txt;
+    badge.classList.toggle("has-active", activeCount > 0);
+  }
+
+  function renderScriptRows() {
+    listEl.innerHTML = "";
+    if (!currentLogonScripts.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:4px 0;">Sin scripts configurados en este GPO.</div>`;
+      updateBadge();
+      return;
+    }
+    currentLogonScripts.forEach((sc, idx) => {
+      const isEnabled = sc.enabled !== false;
+      const card = document.createElement("div");
+      card.className = "ls-item " + (isEnabled ? "is-active" : "is-paused");
+      card.innerHTML = `
+        <div class="ls-head">
+          <div class="ls-head-left">
+            <span class="badge ${isEnabled ? "badge-smb" : "badge-paused"}">${isEnabled ? "Activo" : "Pausado"}</span>
+            <input type="text" class="ls-name" value="${escapeHtml(sc.name)}" placeholder="nombre-del-script">
+          </div>
+          <div class="share-item-actions">
+            <button type="button" class="sec sm ls-toggle">${isEnabled ? "Pausar" : "Activar"}</button>
+            <button type="button" class="danger sm ls-del">Quitar</button>
+          </div>
+        </div>
+        <textarea class="ls-code" rows="6" spellcheck="false" placeholder="#!/usr/bin/env bash&#10;# Comandos a ejecutar al iniciar sesión..."></textarea>
+      `;
+      const nameInp = card.querySelector(".ls-name");
+      const codeArea = card.querySelector(".ls-code");
+      codeArea.value = sc.code || "";
+      nameInp.addEventListener("input", () => {
+        currentLogonScripts[idx].name = nameInp.value.trim();
+      });
+      codeArea.addEventListener("input", () => {
+        currentLogonScripts[idx].code = codeArea.value;
+      });
+      card.querySelector(".ls-toggle").addEventListener("click", () => {
+        currentLogonScripts[idx].enabled = !(currentLogonScripts[idx].enabled !== false);
+        renderScriptRows();
+      });
+      card.querySelector(".ls-del").addEventListener("click", () => {
+        currentLogonScripts.splice(idx, 1);
+        renderScriptRows();
+      });
+      listEl.appendChild(card);
+    });
+    updateBadge();
+  }
+
+  const newNameInp = addBar.querySelector("#ls_new_name");
+  addBar.querySelector("#ls_add_btn").addEventListener("click", () => {
+    const raw = (newNameInp.value || "").trim() || `script-${currentLogonScripts.length + 1}`;
+    const cleanName = raw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[._-]+|[._-]+$/g, "").slice(0, 48) || `script-${currentLogonScripts.length + 1}`;
+    if (currentLogonScripts.some(s => s.name.toLowerCase() === cleanName.toLowerCase())) {
+      alert(`Ya existe un script llamado "${cleanName}" en este GPO.`);
+      return;
+    }
+    currentLogonScripts.push({
+      name: cleanName,
+      code: "#!/usr/bin/env bash\n",
+      enabled: true
+    });
+    newNameInp.value = "";
+    details.open = true;
+    renderScriptRows();
+  });
+
+  body.appendChild(intro);
+  body.appendChild(listEl);
+  body.appendChild(addBar);
+  details.appendChild(summary);
+  details.appendChild(body);
+  renderScriptRows();
+  return details;
 }
 
 function renderGpoList() {
@@ -1026,6 +1157,15 @@ function saveGpo() {
   });
   if (currentSharedResources.length > 0) {
     rules.shared_resources = currentSharedResources;
+  }
+  if (scope === "user" && currentLogonScripts.length > 0) {
+    rules.logon_scripts = currentLogonScripts
+      .map(s => ({
+        name: String(s.name || "").trim(),
+        code: String(s.code || ""),
+        enabled: s.enabled !== false
+      }))
+      .filter(s => s.name && (!s.enabled || s.code.trim()));
   }
 
   cockpit.spawn(["python3", BACKEND, "save_gpo", JSON.stringify({ id: currentGpoId, name, scope, rules })], { superuser: "require" })

@@ -23,6 +23,7 @@ MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
 INVENTORY_DIR = "/var/lib/aula-libre/inventory"
 WALLPAPER_DIR = "/srv/samba/wallpaper"
+BACKUP_DIR = os.environ.get("AULA_BACKUP_DIR", "/srv/samba/backups")
 WALLPAPER_MIME = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -30,8 +31,10 @@ WALLPAPER_MIME = {
     ".webp": "image/webp",
 }
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_BACKUP_BYTES = 100 * 1024 * 1024
 
 STATE_LOCK = threading.RLock()
+BACKUP_LOCK = threading.Lock()
 _GROUPS_CACHE: dict[str, tuple[float, set[str]]] = {}
 _GROUPS_CACHE_TTL = 60.0
 
@@ -220,55 +223,23 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
     exempt_norm = (cfg.get("EXEMPT_GROUP") or "Docentes").strip().lower()
     admin_user = (cfg.get("ADMIN_USER") or "").strip().lower()
 
-    user_groups = set()
-    if user_clean and user_clean not in ("root", "estudiante", "unknown", "sin_sesion"):
-        now_ts = time.time()
-        cached_g = _GROUPS_CACHE.get(user_clean)
-        if cached_g and (now_ts - cached_g[0]) < _GROUPS_CACHE_TTL:
-            user_groups = set(cached_g[1])
-        else:
-            for cand in (user_clean, f"{workgroup}\\{user_clean}"):
-                try:
-                    out = subprocess.check_output(
-                        ["wbinfo", "--user-groups", cand],
-                        text=True,
-                        stderr=subprocess.DEVNULL,
-                        timeout=3,
-                    )
-                    for line in out.splitlines():
-                        gid = line.strip()
-                        if gid:
-                            user_groups.add(gid.lower())
-                            try:
-                                gname = (
-                                    subprocess.check_output(
-                                        ["wbinfo", "--gid-info", gid],
-                                        text=True,
-                                        stderr=subprocess.DEVNULL,
-                                        timeout=2,
-                                    )
-                                    .split(":")[0]
-                                    .strip()
-                                    .lower()
-                                )
-                                if gname:
-                                    user_groups.add(gname.split("\\")[-1])
-                            except Exception:
-                                pass
-                    if user_groups:
-                        break
-                except Exception:
-                    pass
-            _GROUPS_CACHE[user_clean] = (now_ts, set(user_groups))
+    user_groups = _lookup_user_groups(user_clean, workgroup)
 
     is_teacher = (exempt_norm in user_groups) or ("docentes" in user_groups) or (bool(admin_user) and user_clean == admin_user)
 
-    # Precedencia: OU (computadores_laboratorio / grupos / docentes) -> grupo -> usuario
+    # Precedencia estricta: Equipo (machine) -> Usuario (user); dentro de cada ámbito: OU -> grupo -> usuario
     prio_map = {"ou": 1, "group": 2, "user": 3}
-    ordered_links = sorted(links, key=lambda l: prio_map.get((l.get("target_type") or "").lower(), 9))
+    ordered_links = sorted(
+        links,
+        key=lambda l: (
+            0 if (policies.get(l.get("gpo_id"), {}).get("scope") or "user").lower() == "machine" else 1,
+            prio_map.get((l.get("target_type") or "").lower(), 9),
+        ),
+    )
 
     merged_rules = {}
     merged_shares = {}
+    merged_scripts = {}
     applied = []
     for lnk in ordered_links:
         if not lnk.get("enabled", True):
@@ -326,12 +297,32 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                                 "source": src,
                                 "mode": "rw" if str(sr.get("mode") or "ro").lower() == "rw" else "ro",
                             }
+                elif rk == "logon_scripts" and isinstance(rv, list):
+                    for sc in rv:
+                        if not isinstance(sc, dict):
+                            continue
+                        raw_sn = str(sc.get("name") or "").strip()
+                        sname = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_sn).strip(".-_")[:48]
+                        scode = str(sc.get("code") or "").replace("\r\n", "\n").strip()
+                        if not sname:
+                            continue
+                        skey = sname.lower()
+                        if not sc.get("enabled", True):
+                            merged_scripts.pop(skey, None)
+                            continue
+                        if scode:
+                            merged_scripts[skey] = {
+                                "name": sname,
+                                "code": scode[:32768],
+                            }
                 else:
                     merged_rules[rk] = rv
             applied.append(policies[gid].get("name") or gid)
 
     if merged_shares:
         merged_rules["shared_resources"] = list(merged_shares.values())
+    if merged_scripts:
+        merged_rules["logon_scripts"] = list(merged_scripts.values())
 
     return {
         "ok": True,
@@ -341,6 +332,83 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
         "policy": ", ".join(applied) if applied else "Sin GPO",
         "rules": merged_rules,
     }
+
+
+def _classify_backup_relpath(user_clean: str, user_groups: set[str], exempt_norm: str) -> str:
+    # 1. Patrón escolar <grado><grupo>-<puesto> (ej. 601-01 -> Grado_06/601/601-01, 1104-02 -> Grado_11/1104/1104-02)
+    m = re.match(r"^(\d{1,2})(\d{2})-[A-Za-z0-9_]+$", user_clean)
+    if m:
+        grade_num = int(m.group(1))
+        course_code = f"{m.group(1)}{m.group(2)}"
+        if 1 <= grade_num <= 13:
+            return os.path.join(f"Grado_{grade_num:02d}", course_code, user_clean)
+    # 2. Grupo exento / Docentes
+    if (exempt_norm and exempt_norm in user_groups) or ("docentes" in user_groups):
+        return os.path.join("Docentes", user_clean)
+    # 3. Grupo AD numérico de curso (ej. 601, 705, 1104)
+    for grp in sorted(user_groups):
+        mg = re.match(r"^(\d{1,2})(\d{2})$", grp)
+        if mg:
+            grade_num = int(mg.group(1))
+            if 1 <= grade_num <= 13:
+                return os.path.join(f"Grado_{grade_num:02d}", grp, user_clean)
+    return os.path.join("General", user_clean)
+
+
+def _lookup_user_groups(user_clean: str, workgroup: str = "") -> set[str]:
+    if not user_clean or user_clean in ("root", "unknown", "sin_sesion", "estudiante"):
+        return set()
+    now_ts = time.time()
+    cached = _GROUPS_CACHE.get(user_clean)
+    if cached and (now_ts - cached[0]) < _GROUPS_CACHE_TTL:
+        return set(cached[1])
+    groups = set()
+    cands = [user_clean]
+    if workgroup:
+        cands.append(f"{workgroup}\\{user_clean}")
+    for cand in cands:
+        try:
+            out = subprocess.check_output(
+                ["wbinfo", "--user-groups", cand],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            for line in out.splitlines():
+                gid = line.strip()
+                if gid:
+                    groups.add(gid.lower())
+                    try:
+                        gname = (
+                            subprocess.check_output(
+                                ["wbinfo", "--gid-info", gid],
+                                text=True,
+                                stderr=subprocess.DEVNULL,
+                                timeout=2,
+                            )
+                            .split(":")[0]
+                            .strip()
+                            .lower()
+                        )
+                        if gname:
+                            groups.add(gname.split("\\")[-1])
+                    except Exception:
+                        pass
+            if groups:
+                break
+        except Exception:
+            pass
+    if not groups:
+        try:
+            out = subprocess.check_output(["id", "-Gn", user_clean], text=True, stderr=subprocess.DEVNULL, timeout=2)
+            for tok in out.split():
+                t = tok.strip().lower().split("\\")[-1]
+                if t:
+                    groups.add(t)
+        except Exception:
+            pass
+    _GROUPS_CACHE[user_clean] = (now_ts, set(groups))
+    return groups
 
 
 def load_conf():
@@ -789,6 +857,84 @@ class VigiaHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._send_json({"ok": False, "error": "invalid_content_length"}, 400)
             return
+
+        if parsed.path == "/api/backup":
+            if not self._require_client_auth():
+                return
+            if length <= 0 or length > MAX_BACKUP_BYTES:
+                self._send_json({"ok": False, "error": "backup_size_invalid", "max_bytes": MAX_BACKUP_BYTES}, 413 if length > MAX_BACKUP_BYTES else 400)
+                return
+            qs = parse_qs(parsed.query)
+            host = _sanitize_host(qs.get("host", ["UNKNOWN"])[0])
+            raw_user = str(qs.get("user", [""])[0]).strip().lower()
+            if not raw_user or not re.match(r"^[a-z0-9._-]{1,64}$", raw_user) or raw_user in ("root", "unknown", "sin_sesion", ".", ".."):
+                self._send_json({"ok": False, "error": "invalid_user"}, 400)
+                return
+            cfg = load_conf()
+            domain_cfg = (cfg.get("DOMAIN") or "").strip().lower()
+            default_wg = domain_cfg.split(".")[0].upper() if domain_cfg else "AULA"
+            workgroup = (cfg.get("WORKGROUP") or default_wg).strip().upper()
+            exempt_norm = (cfg.get("EXEMPT_GROUP") or "Docentes").strip().lower()
+            u_groups = _lookup_user_groups(raw_user, workgroup)
+            rel_dir = _classify_backup_relpath(raw_user, u_groups, exempt_norm)
+            dest_dir = os.path.join(BACKUP_DIR, rel_dir)
+            os.makedirs(BACKUP_DIR, mode=0o750, exist_ok=True)
+            try:
+                os.chmod(BACKUP_DIR, 0o750)
+            except OSError:
+                pass
+            os.makedirs(dest_dir, mode=0o750, exist_ok=True)
+            tmp_path = os.path.join(dest_dir, f".upload.{threading.get_ident()}.tmp")
+            remaining = length
+            written = 0
+            first_bytes = b""
+            try:
+                with open(tmp_path, "wb") as out_fh:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        if len(first_bytes) < 2:
+                            first_bytes += chunk[: 2 - len(first_bytes)]
+                        out_fh.write(chunk)
+                        written += len(chunk)
+                        remaining -= len(chunk)
+                if written != length or first_bytes != b"\x1f\x8b":
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                    self._send_json({"ok": False, "error": "invalid_gzip_archive"}, 400)
+                    return
+                os.chmod(tmp_path, 0o640)
+                actual_path = os.path.join(dest_dir, "actual.tar.gz")
+                prev_path = os.path.join(dest_dir, "anterior.tar.gz")
+                meta_path = os.path.join(dest_dir, "meta.json")
+                with BACKUP_LOCK:
+                    if os.path.isfile(actual_path):
+                        os.replace(actual_path, prev_path)
+                    os.replace(tmp_path, actual_path)
+                _write_json_atomic(
+                    meta_path,
+                    {
+                        "user": raw_user,
+                        "host": host,
+                        "rel_dir": rel_dir,
+                        "size_bytes": written,
+                        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    },
+                    mode=0o640,
+                )
+                self._send_json({"ok": True, "path": rel_dir, "size_bytes": written})
+            except Exception as exc:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+                except OSError:
+                    pass
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
         if length < 0 or length > MAX_UPLOAD_BYTES:
             self._send_json({"ok": False, "error": "payload_too_large"}, 413)
             return

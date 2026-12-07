@@ -511,6 +511,34 @@ def get_state():
         }
     }))
 
+def _sanitize_logon_scripts(raw_list):
+    clean = []
+    seen = set()
+    if not isinstance(raw_list, list):
+        return clean
+    for item in raw_list[:20]:
+        if not isinstance(item, dict):
+            continue
+        raw_name = str(item.get("name") or "").strip()
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._-")[:48]
+        code = str(item.get("code") or "").replace("\r\n", "\n").replace("\r", "\n").rstrip()
+        enabled = bool(item.get("enabled", True))
+        if not name:
+            continue
+        if enabled and not code:
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        clean.append({
+            "name": name,
+            "code": code[:32768],
+            "enabled": enabled,
+        })
+    return clean
+
+
 def save_gpo(payload_str):
     data = json.loads(payload_str)
     gpo_id = slugify(data.get("id") or data["name"])
@@ -522,6 +550,10 @@ def save_gpo(payload_str):
             sr = _sanitize_shared_resources(v)
             if sr:
                 clean_rules[k] = sr
+        elif k == "logon_scripts":
+            ls = _sanitize_logon_scripts(v)
+            if ls:
+                clean_rules[k] = ls
         elif k == "faillock_deny":
             try:
                 clean_rules[k] = max(1, min(50, int(v)))

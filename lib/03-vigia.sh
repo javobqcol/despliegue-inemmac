@@ -236,6 +236,57 @@ def upload_screenshot_as_root(uid: int, raw_user: str, img_path: str) -> int:
     return 0 if res.returncode == 0 else 1
 
 
+def upload_backup_as_root(uid: int, raw_user: str, tgz_path: str) -> int:
+    if uid < 1000:
+        return 1
+    sudo_uid = os.environ.get("SUDO_UID")
+    if sudo_uid is not None:
+        try:
+            if int(sudo_uid) != uid:
+                return 1
+        except ValueError:
+            return 1
+    user = raw_user.strip()
+    if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", user):
+        return 1
+    try:
+        pw_name = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return 1
+    if pw_name.lower() != user.lower():
+        return 1
+
+    expected_path = f"/tmp/aula_backup_{user}_{uid}.tar.gz"
+    p = Path(tgz_path)
+    if str(p) != expected_path or p.is_symlink() or not p.is_file():
+        return 1
+    st = p.stat()
+    if st.st_uid != uid or st.st_size <= 0 or st.st_size > 100 * 1024 * 1024:
+        return 1
+    try:
+        with open(p, "rb") as fh:
+            if fh.read(2) != b"\x1f\x8b":
+                return 1
+    except OSError:
+        return 1
+
+    cfg = load_vigia_config()
+    host = socket.gethostname().split(".")[0].upper()
+    url = f"{cfg['VIGIA_URL'].rstrip('/')}/api/backup?{urlencode({'host': host, 'user': user})}"
+    cmd = ["curl", "-fsS", "--max-time", "60", "-X", "POST", "--data-binary", f"@{p}", "-H", "Content-Type: application/gzip"]
+    ca_path = cfg["VIGIA_CA"]
+    if ca_path and Path(ca_path).is_file():
+        cmd.extend(["--cacert", ca_path])
+    tok_file = cfg["VIGIA_TOKEN_FILE"]
+    if tok_file and Path(tok_file).is_file():
+        token = Path(tok_file).read_text(encoding="utf-8").strip()
+        if token:
+            cmd.extend(["-H", f"X-Aula-Token: {token}"])
+    cmd.append(url)
+    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=70, check=False)
+    return 0 if res.returncode == 0 else 1
+
+
 def run_sddm_heartbeat() -> int:
     if os.geteuid() != 0:
         return 1
@@ -295,6 +346,14 @@ def main() -> int:
         except ValueError:
             return 2
         return upload_screenshot_as_root(uid, args[2], args[3])
+    if args and args[0] == "--backup":
+        if len(args) != 4:
+            return 2
+        try:
+            uid = int(args[1])
+        except ValueError:
+            return 2
+        return upload_backup_as_root(uid, args[2], args[3])
 
     shell_mode = False
     if args and args[0] == "--shell":
