@@ -954,7 +954,7 @@ function renderRuleInputs(scope, rules) {
   container.appendChild(buildSharedResourcesSection(rules.shared_resources));
 
   if (scope === "user") {
-    container.appendChild(buildLogonScriptsSection(rules.logon_scripts));
+    container.appendChild(buildLogonScriptsSection(rules.logon_scripts, rules.logon_scripts_enabled));
     const tip = document.createElement("div");
     tip.className = "gpo-tip";
     tip.textContent = "Consejo: las acciones temporales de clase (Modo Evaluación sin internet/USB, bloqueo ¡Atención!, silenciar o apagar equipos) se controlan en tiempo real desde el panel Aula Vigía v2.";
@@ -964,7 +964,7 @@ function renderRuleInputs(scope, rules) {
   }
 }
 
-function buildLogonScriptsSection(existingScripts) {
+function buildLogonScriptsSection(existingScripts, masterEnabled) {
   currentLogonScripts = Array.isArray(existingScripts)
     ? existingScripts.map(s => ({
         name: String(s.name || "").trim(),
@@ -973,19 +973,43 @@ function buildLogonScriptsSection(existingScripts) {
       })).filter(s => s.name)
     : [];
 
+  let initialMaster = "unset";
+  if (masterEnabled === true) initialMaster = "true";
+  else if (masterEnabled === false) initialMaster = "false";
+  else if (currentLogonScripts.length > 0) initialMaster = "true";
+
   const details = document.createElement("details");
   details.className = "cat-box";
-  details.open = currentLogonScripts.length > 0;
+  details.open = currentLogonScripts.length > 0 || initialMaster !== "unset";
 
   const summary = document.createElement("summary");
   summary.className = "cat-summary";
   summary.innerHTML = `
     <span class="cat-title">Scripts de inicio de sesión (Autostart / Usuario)</span>
-    <span class="cat-badge" id="ls_count_badge">0 scripts</span>
+    <span class="cat-badge" id="ls_count_badge">No configurada</span>
   `;
 
   const body = document.createElement("div");
   body.className = "cat-body";
+
+  const masterRow = document.createElement("div");
+  masterRow.className = "row ls-master-row";
+  masterRow.innerHTML = `
+    <div>
+      <span>Ejecutar scripts de inicio de sesión</span> <code>logon_scripts_enabled</code>
+      <small>Interruptor general de esta sección. Al desactivarlo se detienen todos los scripts sin alterar el estado individual (Activo/Pausado) de cada uno.</small>
+    </div>
+    <select data-key="logon_scripts_enabled" id="ls_master_select">
+      <option value="unset" ${initialMaster === "unset" ? "selected" : ""}>No configurada</option>
+      <option value="true" ${initialMaster === "true" ? "selected" : ""}>Activada</option>
+      <option value="false" ${initialMaster === "false" ? "selected" : ""}>Desactivada</option>
+    </select>
+  `;
+  const masterSel = masterRow.querySelector("#ls_master_select");
+
+  const masterNotice = document.createElement("div");
+  masterNotice.className = "ls-master-notice is-hidden";
+  masterNotice.textContent = "Política desactivada globalmente: ningún script se ejecutará, pero sus estados individuales (Activo / Pausado) se conservan intactos para cuando vuelvas a activarla.";
 
   const intro = document.createElement("div");
   intro.className = "share-subhead";
@@ -999,7 +1023,7 @@ function buildLogonScriptsSection(existingScripts) {
   addBar.innerHTML = `
     <div class="field">
       <label for="ls_new_name">Nombre del script</label>
-      <input type="text" id="ls_new_name" placeholder="ej. respaldo-documentos">
+      <input type="text" id="ls_new_name" placeholder="ej. mi_script_sesion">
     </div>
     <button type="button" id="ls_add_btn" class="sec">+ Agregar script</button>
   `;
@@ -1008,11 +1032,33 @@ function buildLogonScriptsSection(existingScripts) {
     const badge = summary.querySelector("#ls_count_badge");
     const activeCount = currentLogonScripts.filter(s => s.enabled !== false).length;
     const pausedCount = currentLogonScripts.length - activeCount;
+    const mVal = masterSel.value;
+
+    masterNotice.classList.toggle("is-hidden", mVal !== "false");
+    listEl.classList.toggle("is-master-off", mVal === "false");
+
+    if (mVal === "false") {
+      const detail = currentLogonScripts.length
+        ? ` (${activeCount} ${activeCount === 1 ? "activo" : "activos"} · ${pausedCount} pausado${pausedCount === 1 ? "" : "s"})`
+        : "";
+      badge.textContent = `Desactivada${detail}`;
+      badge.classList.remove("has-active");
+      return;
+    }
+    if (mVal === "unset" && currentLogonScripts.length === 0) {
+      badge.textContent = "No configurada";
+      badge.classList.remove("has-active");
+      return;
+    }
     let txt = `${activeCount} ${activeCount === 1 ? "activo" : "activos"}`;
     if (pausedCount > 0) txt += ` · ${pausedCount} pausado${pausedCount === 1 ? "" : "s"}`;
     badge.textContent = txt;
-    badge.classList.toggle("has-active", activeCount > 0);
+    badge.classList.toggle("has-active", mVal === "true" && activeCount > 0);
   }
+
+  masterSel.addEventListener("change", () => {
+    updateBadge();
+  });
 
   function renderScriptRows() {
     listEl.innerHTML = "";
@@ -1073,11 +1119,16 @@ function buildLogonScriptsSection(existingScripts) {
       code: "#!/usr/bin/env bash\n",
       enabled: true
     });
+    if (masterSel.value === "unset") {
+      masterSel.value = "true";
+    }
     newNameInp.value = "";
     details.open = true;
     renderScriptRows();
   });
 
+  body.appendChild(masterRow);
+  body.appendChild(masterNotice);
   body.appendChild(intro);
   body.appendChild(listEl);
   body.appendChild(addBar);

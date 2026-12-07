@@ -308,6 +308,7 @@ if not updated:
         "enabled": True,
         "code": script_code,
     })
+rules["logon_scripts_enabled"] = True
 rules["logon_scripts"] = scripts
 
 tmp_p = pol_file + ".tmp"

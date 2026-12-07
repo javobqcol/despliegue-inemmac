@@ -262,6 +262,9 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                 matched = True
         if matched:
             pol_rules = policies[gid].get("rules") or {}
+            ls_master = pol_rules.get("logon_scripts_enabled")
+            if ls_master is False:
+                merged_scripts.clear()
             for rk, rv in pol_rules.items():
                 if rk == "desktop_wallpaper_path" and not pol_rules.get("desktop_wallpaper"):
                     continue
@@ -276,6 +279,9 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                 if rk == "scheduled_shutdown_time" and not pol_rules.get("scheduled_shutdown"):
                     continue
                 if rk == "screen_lock_timeout_minutes" and not pol_rules.get("screen_lock_autolock"):
+                    continue
+                if rk == "logon_scripts_enabled":
+                    merged_rules[rk] = rv
                     continue
                 if rk == "shared_resources" and isinstance(rv, list):
                     for sr in rv:
@@ -295,12 +301,14 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                                 "mode": "rw" if str(sr.get("mode") or "ro").lower() == "rw" else "ro",
                             }
                 elif rk == "logon_scripts" and isinstance(rv, list):
+                    if ls_master is False:
+                        continue
                     for sc in rv:
                         if not isinstance(sc, dict):
                             continue
                         raw_sn = str(sc.get("name") or "").strip()
-                        sname = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_sn).strip(".-_")[:48]
-                        scode = str(sc.get("code") or "").replace("\r\n", "\n").strip()
+                        sname = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_sn).strip("._-")[:48]
+                        scode = str(sc.get("code") or "").replace("\r\n", "\n").replace("\r", "\n").rstrip()
                         if not sname:
                             continue
                         skey = sname.lower()
