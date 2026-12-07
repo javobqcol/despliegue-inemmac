@@ -157,6 +157,10 @@ elif apps_dir.is_dir():
 DISCOVER_APPS = (
     "org.kde.discover.desktop",
     "org.kde.discover.urlhandler.desktop",
+    "org.kde.discover.flatpak.desktop",
+    "org.kde.discover.snap.desktop",
+    "org.kde.discover.appstreampreview.desktop",
+    "org.kde.discover.notifier.desktop",
     "org.kde.discover.apt.urlhandler.desktop",
     "org.kde.discover.flatpak.urlhandler.desktop",
     "org.kde.discover.snap.urlhandler.desktop",
@@ -1194,6 +1198,10 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
     discover_apps = (
         "org.kde.discover.desktop",
         "org.kde.discover.urlhandler.desktop",
+        "org.kde.discover.flatpak.desktop",
+        "org.kde.discover.snap.desktop",
+        "org.kde.discover.appstreampreview.desktop",
+        "org.kde.discover.notifier.desktop",
         "org.kde.discover.apt.urlhandler.desktop",
         "org.kde.discover.flatpak.urlhandler.desktop",
         "org.kde.discover.snap.urlhandler.desktop",
