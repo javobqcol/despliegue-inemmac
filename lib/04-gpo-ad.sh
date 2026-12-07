@@ -217,6 +217,19 @@ elif apps_dir.is_dir():
     for df in SYSSETTINGS_APPS:
         (apps_dir / df).unlink(missing_ok=True)
 
+# Limpiar caché ksycoca6 del usuario al abrir sesión para que Kickoff y la barra respeten los overlays XDG desde el primer segundo
+try:
+    _pw_c = pwd.getpwnam(user)
+    _cdir = Path(_pw_c.pw_dir) / ".cache"
+    if _pw_c.pw_uid >= 1000 and _cdir.is_dir():
+        for _cf in _cdir.glob("ksycoca6*"):
+            try:
+                _cf.unlink()
+            except OSError:
+                pass
+except Exception:
+    pass
+
 # Limpieza de Descargas y Papelera SOLO al iniciar sesión (nunca durante la clase)
 if rules.get("clean_downloads_on_login") is True:
     try:
@@ -1261,6 +1274,34 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         for df in syssettings_apps:
             (apps_dir / df).unlink(missing_ok=True)
 
+    # Reconstruir índice ksycoca6 si cambiaron overlays de aplicaciones
+    if uid >= 1000 and os.path.exists(f"/run/user/{uid}/bus"):
+        try:
+            _pw_u = pwd.getpwnam(username)
+            _uh = _pw_u.pw_dir
+            _sig_apps = sorted(p.name + ":" + p.read_text(encoding="utf-8", errors="ignore") for p in apps_dir.glob("*.desktop")) if apps_dir.is_dir() else []
+            _apps_sig_file = udir / ".apps_overlay_sig"
+            _new_asig = hashlib.sha256("\n".join(_sig_apps).encode("utf-8")).hexdigest()
+            _old_asig = _apps_sig_file.read_text(encoding="utf-8", errors="ignore").strip() if _apps_sig_file.is_file() else ""
+            if _new_asig != _old_asig:
+                _apps_sig_file.write_text(_new_asig, encoding="utf-8")
+                os.chown(_apps_sig_file, 0, gid)
+                os.chmod(_apps_sig_file, 0o640)
+                subprocess.run(
+                    [
+                        "setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups",
+                        "env", f"HOME={_uh}", f"USER={username}", "LANG=C.UTF-8",
+                        f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                        f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
+                        f"XDG_DATA_DIRS=/run/aula-gpo-ad/xdg/{username}/share:/usr/local/share:/usr/share",
+                        f"XDG_CONFIG_DIRS=/run/aula-gpo-ad/xdg/{username}:/etc/xdg",
+                        "kbuildsycoca6", "--noincremental",
+                    ],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=False,
+                )
+        except Exception:
+            pass
+
 
 # Aplicar fondo de inicio de sesión SDDM (/usr/local/share/backgrounds/sddm-login.jpg) vía API HTTP/HTTPS
 sddm_dest = Path("/usr/local/share/backgrounds/sddm-login.jpg")
@@ -1433,6 +1474,26 @@ EOF_AULA_XDG
 chmod 0644 /etc/profile.d/aula-gpo-xdg.sh
 cp -f /etc/profile.d/aula-gpo-xdg.sh /etc/xdg/plasma-workspace/env/aula-gpo-xdg.sh
 chmod 0644 /etc/xdg/plasma-workspace/env/aula-gpo-xdg.sh
+
+# Wrappers no destructivos y reversibles por perfil para Discover y Preferencias del Sistema
+# (bloquean ejecución real incluso desde Favoritos cacheados sin afectar a Docentes ni borrar paquetes)
+cat << 'EOF_WRAP_DISC' > /usr/local/bin/plasma-discover
+#!/usr/bin/env bash
+if [ "$(id -u)" -ge 1000 ] && [ -f "/run/aula-gpo-ad/xdg/${USER}/share/applications/org.kde.discover.desktop" ]; then
+    exit 0
+fi
+exec /usr/bin/plasma-discover "$@"
+EOF_WRAP_DISC
+chmod 0755 /usr/local/bin/plasma-discover
+
+cat << 'EOF_WRAP_SS' > /usr/local/bin/systemsettings
+#!/usr/bin/env bash
+if [ "$(id -u)" -ge 1000 ] && [ -f "/run/aula-gpo-ad/xdg/${USER}/share/applications/systemsettings.desktop" ]; then
+    exit 0
+fi
+exec /usr/bin/systemsettings "$@"
+EOF_WRAP_SS
+chmod 0755 /usr/local/bin/systemsettings
 
 # Gancho PAM rápido en SDDM para aplicar Kiosk antes de arrancar Plasma
 cat << 'EOF_PAM_AD' > /etc/pam.d/aula-gpo-ad
