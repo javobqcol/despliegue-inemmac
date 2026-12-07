@@ -57,7 +57,13 @@ aula_pkg_install() {
                     gwenview)    pkgs+=(gwenview) ;;
                     okular)      pkgs+=(okular) ;;
                     zram)        pkgs+=(zram-generator pacman-contrib) ;;
-                    school_apps) pkgs+=(chromium firefox firefox-i18n-es-es libreoffice-still libreoffice-still-es ttf-liberation ttf-dejavu noto-fonts krita kolourpaint inkscape gimp vlc gwenview okular) ;;
+                    school_apps)
+                        if pacman -Qq libreoffice-fresh >/dev/null 2>&1; then
+                            pkgs+=(chromium firefox firefox-i18n-es-es libreoffice-fresh libreoffice-fresh-es ttf-liberation ttf-dejavu noto-fonts krita kolourpaint inkscape gimp vlc gwenview okular)
+                        else
+                            pkgs+=(chromium firefox firefox-i18n-es-es libreoffice-still libreoffice-still-es ttf-liberation ttf-dejavu noto-fonts krita kolourpaint inkscape gimp vlc gwenview okular)
+                        fi
+                        ;;
                     *)           pkgs+=("$item") ;;
                 esac
                 ;;

@@ -8,10 +8,16 @@ set -e
 EQ_NAME=$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)
 echo "[$EQ_NAME] Instalando suite de software de aula (Chromium, Firefox ES, LibreOffice ES, Krita, KolourPaint, Inkscape, GIMP, VLC)..."
 
+if pacman -Qq libreoffice-fresh >/dev/null 2>&1; then
+    LO_PKGS=(libreoffice-fresh libreoffice-fresh-es)
+else
+    LO_PKGS=(libreoffice-still libreoffice-still-es)
+fi
+
 pacman -S --noconfirm --needed \
     chromium \
     firefox firefox-i18n-es-es \
-    libreoffice-still libreoffice-still-es \
+    "${LO_PKGS[@]}" \
     ttf-liberation ttf-dejavu noto-fonts \
     krita kolourpaint inkscape gimp \
     vlc gwenview okular
