@@ -138,12 +138,21 @@ aula_pkg_install() {
 
     case "$AULA_PKG_MGR" in
         pacman)
+            systemctl is-active --quiet packagekit.service 2>/dev/null && systemctl stop packagekit.service >/dev/null 2>&1 || true
             if [ -f /var/lib/pacman/db.lck ]; then
                 local _w=0
-                while pgrep -x pacman >/dev/null 2>&1 && [ "$_w" -lt 30 ]; do sleep 2; _w=$((_w + 2)); done
+                while pgrep -x pacman >/dev/null 2>&1 && [ "$_w" -lt 60 ]; do sleep 2; _w=$((_w + 2)); done
                 [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1 && rm -f /var/lib/pacman/db.lck
             fi
-            pacman -S --noconfirm --needed "${pkgs[@]}" >/dev/null
+            if ! pacman -S --noconfirm --needed "${pkgs[@]}" >/dev/null; then
+                if [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1; then
+                    systemctl stop packagekit.service >/dev/null 2>&1 || true
+                    rm -f /var/lib/pacman/db.lck
+                    pacman -S --noconfirm --needed "${pkgs[@]}" >/dev/null
+                else
+                    return 1
+                fi
+            fi
             ;;
         dnf)
             dnf install -y --skip-unavailable "${pkgs[@]}" >/dev/null 2>&1 \

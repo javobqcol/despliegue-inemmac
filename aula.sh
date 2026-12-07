@@ -215,17 +215,31 @@ trap 'rm -f "$SCRIPT_FINAL"; unset CLAVE_COMUN AD_JOIN_PASS' EXIT INT TERM
     printf 'export AD_JOIN_USER=%q\n' "$AD_JOIN_USER"
     printf 'export AD_JOIN_OU=%q\n' "$AD_JOIN_OU"
     cat << 'EOF_PAC_LOCK'
-# Recuperación automática si quedó un /var/lib/pacman/db.lck huérfano por corte de luz
+# Recuperación automática de /var/lib/pacman/db.lck (cortes de luz, packagekitd/Discover o bloqueos entre módulos)
 _aula_clean_pacman_lock() {
+    if systemctl is-active --quiet packagekit.service 2>/dev/null; then
+        systemctl stop packagekit.service >/dev/null 2>&1 || true
+    fi
     [ -f /var/lib/pacman/db.lck ] || return 0
     local waited=0
-    while pgrep -x pacman >/dev/null 2>&1 && [ "$waited" -lt 30 ]; do
+    while pgrep -x pacman >/dev/null 2>&1 && [ "$waited" -lt 60 ]; do
         sleep 2
         waited=$((waited + 2))
     done
     if [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1; then
         echo "[$(cat /etc/hostname 2>/dev/null || uname -n | cut -d. -f1)] ⚠ Eliminando bloqueo huérfano /var/lib/pacman/db.lck..."
         rm -f /var/lib/pacman/db.lck
+    fi
+}
+pacman() {
+    _aula_clean_pacman_lock
+    if ! command pacman "$@"; then
+        if [ -f /var/lib/pacman/db.lck ] && ! pgrep -x pacman >/dev/null 2>&1; then
+            _aula_clean_pacman_lock
+            command pacman "$@"
+            return $?
+        fi
+        return 1
     fi
 }
 _aula_clean_pacman_lock
