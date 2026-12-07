@@ -23,7 +23,6 @@ MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
 INVENTORY_DIR = "/var/lib/aula-libre/inventory"
 WALLPAPER_DIR = "/srv/samba/wallpaper"
-BACKUP_DIR = os.environ.get("AULA_BACKUP_DIR", "/srv/samba/backups")
 WALLPAPER_MIME = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -31,10 +30,8 @@ WALLPAPER_MIME = {
     ".webp": "image/webp",
 }
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-MAX_BACKUP_BYTES = 100 * 1024 * 1024
 
 STATE_LOCK = threading.RLock()
-BACKUP_LOCK = threading.Lock()
 _GROUPS_CACHE: dict[str, tuple[float, set[str]]] = {}
 _GROUPS_CACHE_TTL = 60.0
 
@@ -332,27 +329,6 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
         "policy": ", ".join(applied) if applied else "Sin GPO",
         "rules": merged_rules,
     }
-
-
-def _classify_backup_relpath(user_clean: str, user_groups: set[str], exempt_norm: str) -> str:
-    # 1. Patrón escolar <grado><grupo>-<puesto> (ej. 601-01 -> Grado_06/601/601-01, 1104-02 -> Grado_11/1104/1104-02)
-    m = re.match(r"^(\d{1,2})(\d{2})-[A-Za-z0-9_]+$", user_clean)
-    if m:
-        grade_num = int(m.group(1))
-        course_code = f"{m.group(1)}{m.group(2)}"
-        if 1 <= grade_num <= 13:
-            return os.path.join(f"Grado_{grade_num:02d}", course_code, user_clean)
-    # 2. Grupo exento / Docentes
-    if (exempt_norm and exempt_norm in user_groups) or ("docentes" in user_groups):
-        return os.path.join("Docentes", user_clean)
-    # 3. Grupo AD numérico de curso (ej. 601, 705, 1104)
-    for grp in sorted(user_groups):
-        mg = re.match(r"^(\d{1,2})(\d{2})$", grp)
-        if mg:
-            grade_num = int(mg.group(1))
-            if 1 <= grade_num <= 13:
-                return os.path.join(f"Grado_{grade_num:02d}", grp, user_clean)
-    return os.path.join("General", user_clean)
 
 
 def _lookup_user_groups(user_clean: str, workgroup: str = "") -> set[str]:
@@ -856,83 +832,6 @@ class VigiaHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
             self._send_json({"ok": False, "error": "invalid_content_length"}, 400)
-            return
-
-        if parsed.path == "/api/backup":
-            if not self._require_client_auth():
-                return
-            if length <= 0 or length > MAX_BACKUP_BYTES:
-                self._send_json({"ok": False, "error": "backup_size_invalid", "max_bytes": MAX_BACKUP_BYTES}, 413 if length > MAX_BACKUP_BYTES else 400)
-                return
-            qs = parse_qs(parsed.query)
-            host = _sanitize_host(qs.get("host", ["UNKNOWN"])[0])
-            raw_user = str(qs.get("user", [""])[0]).strip().lower()
-            if not raw_user or not re.match(r"^[a-z0-9._-]{1,64}$", raw_user) or raw_user in ("root", "unknown", "sin_sesion", ".", ".."):
-                self._send_json({"ok": False, "error": "invalid_user"}, 400)
-                return
-            cfg = load_conf()
-            domain_cfg = (cfg.get("DOMAIN") or "").strip().lower()
-            default_wg = domain_cfg.split(".")[0].upper() if domain_cfg else "AULA"
-            workgroup = (cfg.get("WORKGROUP") or default_wg).strip().upper()
-            exempt_norm = (cfg.get("EXEMPT_GROUP") or "Docentes").strip().lower()
-            u_groups = _lookup_user_groups(raw_user, workgroup)
-            rel_dir = _classify_backup_relpath(raw_user, u_groups, exempt_norm)
-            dest_dir = os.path.join(BACKUP_DIR, rel_dir)
-            os.makedirs(BACKUP_DIR, mode=0o750, exist_ok=True)
-            try:
-                os.chmod(BACKUP_DIR, 0o750)
-            except OSError:
-                pass
-            os.makedirs(dest_dir, mode=0o750, exist_ok=True)
-            tmp_path = os.path.join(dest_dir, f".upload.{threading.get_ident()}.tmp")
-            remaining = length
-            written = 0
-            first_bytes = b""
-            try:
-                with open(tmp_path, "wb") as out_fh:
-                    while remaining > 0:
-                        chunk = self.rfile.read(min(65536, remaining))
-                        if not chunk:
-                            break
-                        if len(first_bytes) < 2:
-                            first_bytes += chunk[: 2 - len(first_bytes)]
-                        out_fh.write(chunk)
-                        written += len(chunk)
-                        remaining -= len(chunk)
-                if written != length or first_bytes != b"\x1f\x8b":
-                    try:
-                        os.unlink(tmp_path)
-                    except OSError:
-                        pass
-                    self._send_json({"ok": False, "error": "invalid_gzip_archive"}, 400)
-                    return
-                os.chmod(tmp_path, 0o640)
-                actual_path = os.path.join(dest_dir, "actual.tar.gz")
-                prev_path = os.path.join(dest_dir, "anterior.tar.gz")
-                meta_path = os.path.join(dest_dir, "meta.json")
-                with BACKUP_LOCK:
-                    if os.path.isfile(actual_path):
-                        os.replace(actual_path, prev_path)
-                    os.replace(tmp_path, actual_path)
-                _write_json_atomic(
-                    meta_path,
-                    {
-                        "user": raw_user,
-                        "host": host,
-                        "rel_dir": rel_dir,
-                        "size_bytes": written,
-                        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    },
-                    mode=0o640,
-                )
-                self._send_json({"ok": True, "path": rel_dir, "size_bytes": written})
-            except Exception as exc:
-                try:
-                    if os.path.exists(tmp_path):
-                        os.unlink(tmp_path)
-                except OSError:
-                    pass
-                self._send_json({"ok": False, "error": str(exc)}, 500)
             return
 
         if length < 0 or length > MAX_UPLOAD_BYTES:
