@@ -195,6 +195,24 @@ else:
         for df in DISCOVER_AUTOSTART:
             (autostart_dir / df).unlink(missing_ok=True)
 
+SYSSETTINGS_APPS = ("systemsettings.desktop", "kdesystemsettings.desktop")
+if rules.get("block_systemsettings") is True:
+    (udir / "share").mkdir(parents=True, exist_ok=True)
+    os.chown(udir / "share", 0, gid)
+    os.chmod(udir / "share", 0o750)
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    os.chown(apps_dir, 0, gid)
+    os.chmod(apps_dir, 0o750)
+    hide_ss = "[Desktop Entry]\nType=Application\nName=System Settings\nHidden=true\nNoDisplay=true\n"
+    for df in SYSSETTINGS_APPS:
+        dp = apps_dir / df
+        dp.write_text(hide_ss, encoding="utf-8")
+        os.chown(dp, 0, gid)
+        os.chmod(dp, 0o640)
+elif apps_dir.is_dir():
+    for df in SYSSETTINGS_APPS:
+        (apps_dir / df).unlink(missing_ok=True)
+
 # Limpieza de Descargas y Papelera SOLO al iniciar sesión (nunca durante la clase)
 if rules.get("clean_downloads_on_login") is True:
     try:
@@ -1215,6 +1233,25 @@ def sync_kde_kiosk_rules(uid: int, gid: int, username: str, rules_dict: dict) ->
         if autostart_dir.is_dir():
             for df in discover_autostart:
                 (autostart_dir / df).unlink(missing_ok=True)
+
+    syssettings_apps = ("systemsettings.desktop", "kdesystemsettings.desktop")
+    if rules_dict.get("block_systemsettings") is True:
+        (udir / "share").mkdir(parents=True, exist_ok=True)
+        os.chown(udir / "share", 0, gid)
+        os.chmod(udir / "share", 0o750)
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        os.chown(apps_dir, 0, gid)
+        os.chmod(apps_dir, 0o750)
+        hide_ss = "[Desktop Entry]\nType=Application\nName=System Settings\nHidden=true\nNoDisplay=true\n"
+        for df in syssettings_apps:
+            dp = apps_dir / df
+            if not dp.is_file() or dp.read_text(encoding="utf-8", errors="ignore") != hide_ss:
+                dp.write_text(hide_ss, encoding="utf-8")
+                os.chown(dp, 0, gid)
+                os.chmod(dp, 0o640)
+    elif apps_dir.is_dir():
+        for df in syssettings_apps:
+            (apps_dir / df).unlink(missing_ok=True)
 
 
 # Aplicar fondo de inicio de sesión SDDM (/usr/local/share/backgrounds/sddm-login.jpg) vía API HTTP/HTTPS

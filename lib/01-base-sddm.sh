@@ -256,6 +256,31 @@ if [ "$_LEGACY_FOUND" = "1" ]; then
     echo "[$EQ_NAME] ✔ Servicios heredados (sync-domain, actualizacion-quincenal, fondo-dominio) eliminados."
 fi
 
+# Desactivar montajes heredados de pam_mount (~/Red/*) que duplican recursos compartidos e ignoran GPO AD
+if [ -f /etc/security/pam_mount.conf.xml ] && grep -q 'mountpoint="~/Red/' /etc/security/pam_mount.conf.xml 2>/dev/null; then
+    cp -n /etc/security/pam_mount.conf.xml /etc/security/pam_mount.conf.xml.pre-aula-gpo 2>/dev/null || true
+    cat << 'EOF_PM_CLEAN' > /etc/security/pam_mount.conf.xml
+<?xml version="1.0" encoding="utf-8" ?>
+<!DOCTYPE pam_mount SYSTEM "pam_mount.conf.xml.dtd">
+<pam_mount>
+<debug enable="0" />
+<mntoptions allow="nosuid,nodev,loop,encryption,fsck,nonempty,allow_root,allow_other" />
+<mntoptions require="nosuid,nodev" />
+<logout wait="0" hup="no" term="no" kill="no" />
+<mkmountpoint enable="1" remove="true" />
+</pam_mount>
+EOF_PM_CLEAN
+    for _pf in /etc/pam.d/system-login /etc/pam.d/sddm; do
+        [ -f "$_pf" ] && sed -i -E 's/^([[:space:]]*(auth|session)[[:space:]]+.*pam_mount\.so.*)$/# \1/' "$_pf"
+    done
+    for _old_red in /home/*/Red/*; do
+        if mountpoint -q "$_old_red" 2>/dev/null; then
+            umount -l "$_old_red" 2>/dev/null || true
+        fi
+    done
+    echo "[$EQ_NAME] ✔ Montajes heredados de pam_mount (~/Red/*) desactivados (ahora gestionados por GPO AD)."
+fi
+
 THEME_DIR="/usr/share/sddm/themes/${SDDM_THEME_ID}"
 BG_DIR="/usr/local/share/backgrounds"
 mkdir -p "$THEME_DIR" "$BG_DIR" /etc/sddm.conf.d

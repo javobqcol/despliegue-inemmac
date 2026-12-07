@@ -91,6 +91,7 @@ const TREE_BY_SCOPE = {
       title: "Módulos de Preferencias del Sistema (System Settings)",
       open: false,
       items: [
+        { key: "block_systemsettings", code: "xdg:hide-systemsettings", title: "Ocultar Preferencias del Sistema (System Settings)", desc: "Oculta por completo la app de Preferencias del Sistema del menú y lanzadores para este perfil (reversible, sin afectar a Docentes)" },
         { key: "kcm_networkmanagement", code: "kcm_networkmanagement=false", title: "Ocultar configuración de Red y Wi-Fi", desc: "Evita que desconecten o cambien la red del laboratorio" },
         { key: "kcm_kscreen", code: "kcm_kscreen=false", title: "Ocultar configuración de Pantallas y Proyector", desc: "Impide rotar o desactivar la pantalla del portátil" },
         { key: "kcm_powerdevil", code: "kcm_powerdevilprofilesconfig=false", title: "Ocultar gestión de Energía y Suspensión", desc: "Evita cambios en tiempos de apagado o suspensión" },
