@@ -312,7 +312,11 @@ def _load_gpo_rules_for(host: str, user: str, cfg: dict | None = None) -> dict:
                         if not sname:
                             continue
                         skey = sname.lower()
-                        if not sc.get("enabled", True):
+                        raw_st = str(sc.get("state") or "").strip().lower()
+                        if raw_st == "unset":
+                            continue
+                        is_on = (raw_st == "enabled") if raw_st in ("enabled", "disabled") else bool(sc.get("enabled", True))
+                        if not is_on:
                             merged_scripts.pop(skey, None)
                             continue
                         if scode:

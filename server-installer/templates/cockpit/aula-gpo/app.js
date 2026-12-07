@@ -964,13 +964,24 @@ function renderRuleInputs(scope, rules) {
   }
 }
 
+function _scriptStateOf(s) {
+  if (s && (s.state === "enabled" || s.state === "disabled" || s.state === "unset")) {
+    return s.state;
+  }
+  return s && s.enabled === false ? "disabled" : "enabled";
+}
+
 function buildLogonScriptsSection(existingScripts, masterEnabled) {
   currentLogonScripts = Array.isArray(existingScripts)
-    ? existingScripts.map(s => ({
-        name: String(s.name || "").trim(),
-        code: String(s.code || ""),
-        enabled: s.enabled !== false
-      })).filter(s => s.name)
+    ? existingScripts.map(s => {
+        const st = _scriptStateOf(s);
+        return {
+          name: String(s.name || "").trim(),
+          code: String(s.code || ""),
+          state: st,
+          enabled: st === "enabled"
+        };
+      }).filter(s => s.name)
     : [];
 
   let initialMaster = "unset";
@@ -979,25 +990,24 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
   else if (currentLogonScripts.length > 0) initialMaster = "true";
 
   const details = document.createElement("details");
-  details.className = "cat-box";
+  details.className = "cat";
   details.open = currentLogonScripts.length > 0 || initialMaster !== "unset";
 
   const summary = document.createElement("summary");
-  summary.className = "cat-summary";
   summary.innerHTML = `
-    <span class="cat-title">Scripts de inicio de sesión (Autostart / Usuario)</span>
-    <span class="cat-badge" id="ls_count_badge">No configurada</span>
+    <span class="cat-left"><span class="cat-arrow">▶</span> Scripts de inicio de sesión (Autostart / Usuario)</span>
+    <span class="badge" id="ls_count_badge">No configurada</span>
   `;
 
   const body = document.createElement("div");
-  body.className = "cat-body";
+  body.className = "cat-body-wide";
 
   const masterRow = document.createElement("div");
   masterRow.className = "row ls-master-row";
   masterRow.innerHTML = `
     <div>
       <span>Ejecutar scripts de inicio de sesión</span> <code>logon_scripts_enabled</code>
-      <small>Interruptor general de esta sección. Al desactivarlo se detienen todos los scripts sin alterar el estado individual (Activo/Pausado) de cada uno.</small>
+      <small>Interruptor general de esta sección. Al desactivarlo se detienen todos los scripts sin alterar el estado individual (Activado / Desactivado / No configurado) de cada uno.</small>
     </div>
     <select data-key="logon_scripts_enabled" id="ls_master_select">
       <option value="unset" ${initialMaster === "unset" ? "selected" : ""}>No configurada</option>
@@ -1009,7 +1019,7 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
 
   const masterNotice = document.createElement("div");
   masterNotice.className = "ls-master-notice is-hidden";
-  masterNotice.textContent = "Política desactivada globalmente: ningún script se ejecutará, pero sus estados individuales (Activo / Pausado) se conservan intactos para cuando vuelvas a activarla.";
+  masterNotice.textContent = "Política desactivada globalmente: ningún script se ejecutará, pero sus estados individuales se conservan intactos para cuando vuelvas a activarla.";
 
   const intro = document.createElement("div");
   intro.className = "share-subhead";
@@ -1030,30 +1040,31 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
 
   function updateBadge() {
     const badge = summary.querySelector("#ls_count_badge");
-    const activeCount = currentLogonScripts.filter(s => s.enabled !== false).length;
-    const pausedCount = currentLogonScripts.length - activeCount;
+    const activeCount = currentLogonScripts.filter(s => _scriptStateOf(s) === "enabled").length;
+    const disabledCount = currentLogonScripts.filter(s => _scriptStateOf(s) === "disabled").length;
+    const unsetCount = currentLogonScripts.length - activeCount - disabledCount;
     const mVal = masterSel.value;
 
     masterNotice.classList.toggle("is-hidden", mVal !== "false");
     listEl.classList.toggle("is-master-off", mVal === "false");
 
+    const parts = [];
+    if (activeCount > 0) parts.push(`${activeCount} ${activeCount === 1 ? "activo" : "activos"}`);
+    if (disabledCount > 0) parts.push(`${disabledCount} desactivado${disabledCount === 1 ? "" : "s"}`);
+    if (unsetCount > 0) parts.push(`${unsetCount} sin config.`);
+
     if (mVal === "false") {
-      const detail = currentLogonScripts.length
-        ? ` (${activeCount} ${activeCount === 1 ? "activo" : "activos"} · ${pausedCount} pausado${pausedCount === 1 ? "" : "s"})`
-        : "";
-      badge.textContent = `Desactivada${detail}`;
-      badge.classList.remove("has-active");
+      badge.textContent = parts.length ? `Desactivada (${parts.join(" · ")})` : "Desactivada";
+      badge.className = "badge badge-paused";
       return;
     }
     if (mVal === "unset" && currentLogonScripts.length === 0) {
       badge.textContent = "No configurada";
-      badge.classList.remove("has-active");
+      badge.className = "badge badge-ro";
       return;
     }
-    let txt = `${activeCount} ${activeCount === 1 ? "activo" : "activos"}`;
-    if (pausedCount > 0) txt += ` · ${pausedCount} pausado${pausedCount === 1 ? "" : "s"}`;
-    badge.textContent = txt;
-    badge.classList.toggle("has-active", mVal === "true" && activeCount > 0);
+    badge.textContent = parts.length ? parts.join(" · ") : "0 scripts";
+    badge.className = "badge " + (mVal === "true" && activeCount > 0 ? "badge-nfs" : "badge-ro");
   }
 
   masterSel.addEventListener("change", () => {
@@ -1063,22 +1074,29 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
   function renderScriptRows() {
     listEl.innerHTML = "";
     if (!currentLogonScripts.length) {
-      listEl.innerHTML = `<div class="muted" style="padding:4px 0;">Sin scripts configurados en este GPO.</div>`;
+      listEl.innerHTML = `<div class="share-empty">Sin scripts configurados en este GPO.</div>`;
       updateBadge();
       return;
     }
     currentLogonScripts.forEach((sc, idx) => {
-      const isEnabled = sc.enabled !== false;
+      const st = _scriptStateOf(sc);
+      const badgeClass = st === "enabled" ? "badge-nfs" : (st === "disabled" ? "badge-paused" : "badge-ro");
+      const badgeLabel = st === "enabled" ? "Activado" : (st === "disabled" ? "Desactivado" : "No configurado");
+      const cardClass = st === "enabled" ? "is-active" : (st === "disabled" ? "is-paused" : "is-unset");
       const card = document.createElement("div");
-      card.className = "ls-item " + (isEnabled ? "is-active" : "is-paused");
+      card.className = `ls-item ${cardClass}`;
       card.innerHTML = `
         <div class="ls-head">
           <div class="ls-head-left">
-            <span class="badge ${isEnabled ? "badge-smb" : "badge-paused"}">${isEnabled ? "Activo" : "Pausado"}</span>
-            <input type="text" class="ls-name" value="${escapeHtml(sc.name)}" placeholder="nombre-del-script">
+            <span class="badge ${badgeClass}">${badgeLabel}</span>
+            <input type="text" class="ls-name" value="${escapeHtml(sc.name)}" placeholder="nombre_del_script">
           </div>
           <div class="share-item-actions">
-            <button type="button" class="sec sm ls-toggle">${isEnabled ? "Pausar" : "Activar"}</button>
+            <select class="ls-state" aria-label="Estado del script">
+              <option value="unset" ${st === "unset" ? "selected" : ""}>No configurado</option>
+              <option value="enabled" ${st === "enabled" ? "selected" : ""}>Activado</option>
+              <option value="disabled" ${st === "disabled" ? "selected" : ""}>Desactivado</option>
+            </select>
             <button type="button" class="danger sm ls-del">Quitar</button>
           </div>
         </div>
@@ -1086,6 +1104,7 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
       `;
       const nameInp = card.querySelector(".ls-name");
       const codeArea = card.querySelector(".ls-code");
+      const stateSel = card.querySelector(".ls-state");
       codeArea.value = sc.code || "";
       nameInp.addEventListener("input", () => {
         currentLogonScripts[idx].name = nameInp.value.trim();
@@ -1093,8 +1112,9 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
       codeArea.addEventListener("input", () => {
         currentLogonScripts[idx].code = codeArea.value;
       });
-      card.querySelector(".ls-toggle").addEventListener("click", () => {
-        currentLogonScripts[idx].enabled = !(currentLogonScripts[idx].enabled !== false);
+      stateSel.addEventListener("change", () => {
+        currentLogonScripts[idx].state = stateSel.value;
+        currentLogonScripts[idx].enabled = stateSel.value === "enabled";
         renderScriptRows();
       });
       card.querySelector(".ls-del").addEventListener("click", () => {
@@ -1108,8 +1128,8 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
 
   const newNameInp = addBar.querySelector("#ls_new_name");
   addBar.querySelector("#ls_add_btn").addEventListener("click", () => {
-    const raw = (newNameInp.value || "").trim() || `script-${currentLogonScripts.length + 1}`;
-    const cleanName = raw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[._-]+|[._-]+$/g, "").slice(0, 48) || `script-${currentLogonScripts.length + 1}`;
+    const raw = (newNameInp.value || "").trim() || `script_${currentLogonScripts.length + 1}`;
+    const cleanName = raw.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+|[._-]+$/g, "").slice(0, 48) || `script_${currentLogonScripts.length + 1}`;
     if (currentLogonScripts.some(s => s.name.toLowerCase() === cleanName.toLowerCase())) {
       alert(`Ya existe un script llamado "${cleanName}" en este GPO.`);
       return;
@@ -1117,6 +1137,7 @@ function buildLogonScriptsSection(existingScripts, masterEnabled) {
     currentLogonScripts.push({
       name: cleanName,
       code: "#!/usr/bin/env bash\n",
+      state: "enabled",
       enabled: true
     });
     if (masterSel.value === "unset") {
@@ -1211,12 +1232,16 @@ function saveGpo() {
   }
   if (scope === "user" && currentLogonScripts.length > 0) {
     rules.logon_scripts = currentLogonScripts
-      .map(s => ({
-        name: String(s.name || "").trim(),
-        code: String(s.code || ""),
-        enabled: s.enabled !== false
-      }))
-      .filter(s => s.name && (!s.enabled || s.code.trim()));
+      .map(s => {
+        const st = _scriptStateOf(s);
+        return {
+          name: String(s.name || "").trim(),
+          code: String(s.code || ""),
+          state: st,
+          enabled: st === "enabled"
+        };
+      })
+      .filter(s => s.name && (s.state !== "enabled" || s.code.trim()));
   }
 
   cockpit.spawn(["python3", BACKEND, "save_gpo", JSON.stringify({ id: currentGpoId, name, scope, rules })], { superuser: "require" })

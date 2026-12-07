@@ -522,10 +522,14 @@ def _sanitize_logon_scripts(raw_list):
         raw_name = str(item.get("name") or "").strip()
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._-")[:48]
         code = str(item.get("code") or "").replace("\r\n", "\n").replace("\r", "\n").rstrip()
-        enabled = bool(item.get("enabled", True))
+        raw_state = str(item.get("state") or "").strip().lower()
+        if raw_state in ("enabled", "disabled", "unset"):
+            state = raw_state
+        else:
+            state = "enabled" if bool(item.get("enabled", True)) else "disabled"
         if not name:
             continue
-        if enabled and not code:
+        if state == "enabled" and not code:
             continue
         key = name.lower()
         if key in seen:
@@ -534,7 +538,8 @@ def _sanitize_logon_scripts(raw_list):
         clean.append({
             "name": name,
             "code": code[:32768],
-            "enabled": enabled,
+            "state": state,
+            "enabled": state == "enabled",
         })
     return clean
 
