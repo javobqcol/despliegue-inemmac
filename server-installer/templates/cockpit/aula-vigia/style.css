@@ -13,6 +13,13 @@ select { background: #2d333b; color: #fff; border: 1px solid #444c56; padding: 6
 .card.online.state-sddm { border-color: #388bfd; }
 .card.online.mode-exam { border-color: #d29922; }
 .card.online.mode-attention { border-color: #f85149; }
+.card.selected { box-shadow: 0 0 0 2px #388bfd; border-color: #388bfd !important; }
+.host-chk { width: 15px; height: 15px; accent-color: #388bfd; cursor: pointer; margin: 0 2px 0 0; flex-shrink: 0; }
+.screen { aspect-ratio: 16/9; background: #0d1117; display: flex; align-items: center; justify-content: center; color: #6e7681; font-size: 0.85rem; cursor: pointer; }
+.selection-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #161b22; border: 1px solid #388bfd; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+.selection-bar.is-hidden { display: none; }
+.selection-count { font-size: 0.92rem; font-weight: 600; color: #79c0ff; }
+.selection-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .status-sddm { color: #79c0ff; font-weight: 600; }
 .screen.screen-sddm { color: #79c0ff; background: #0f172a; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px; font-size: 0.85rem; background: #22272e; }
@@ -23,7 +30,6 @@ select { background: #2d333b; color: #fff; border: 1px solid #444c56; padding: 6
 .dot-btn.green { background: #2ea043; }
 .dot-btn.yellow { background: #d29922; }
 .dot-btn.red { background: #f85149; }
-.screen { aspect-ratio: 16/9; background: #0d1117; display: flex; align-items: center; justify-content: center; color: #6e7681; font-size: 0.85rem; }
 .screen img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .ctrl-btn { appearance: none; -webkit-appearance: none; background: #2d333b; color: #e6edf3; border: 1px solid #444c56; border-radius: 6px; padding: 6px 10px; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }

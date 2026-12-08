@@ -450,7 +450,7 @@ def _prune_poweroff_requests(st: dict, now: float) -> bool:
     return bool(expired)
 
 
-def queue_poweroff(host: str | None = None, all_hosts: bool = False) -> dict:
+def queue_poweroff(host: str | None = None, all_hosts: bool = False, hosts: list[str] | None = None) -> dict:
     with STATE_LOCK:
         st = get_state()
         now = time.time()
@@ -460,11 +460,20 @@ def queue_poweroff(host: str | None = None, all_hosts: bool = False) -> dict:
         reqs = st.setdefault("poweroff_requests", {})
         if all_hosts:
             reqs["ALL"] = {"id": cmd_id, "expires_at": expires_at, "acked": []}
-            target = "ALL"
-        else:
-            h = _sanitize_host(host or "")
-            reqs[h] = {"id": cmd_id, "expires_at": expires_at}
-            target = h
+            save_state(st)
+            return {"id": cmd_id, "target": "ALL", "expires_in": POWEROFF_TTL_SEC}
+        if hosts is not None:
+            clean_hosts = []
+            for raw_h in hosts:
+                h = _sanitize_host(raw_h or "")
+                if h != "UNKNOWN" and h not in clean_hosts:
+                    reqs[h] = {"id": cmd_id, "expires_at": expires_at}
+                    clean_hosts.append(h)
+            save_state(st)
+            return {"id": cmd_id, "targets": clean_hosts, "count": len(clean_hosts), "expires_in": POWEROFF_TTL_SEC}
+        h = _sanitize_host(host or "")
+        reqs[h] = {"id": cmd_id, "expires_at": expires_at}
+        target = h
         save_state(st)
         return {"id": cmd_id, "target": target, "expires_in": POWEROFF_TTL_SEC}
 
@@ -915,8 +924,16 @@ class VigiaHandler(BaseHTTPRequestHandler):
             if data is None:
                 return
             all_hosts = bool(data.get("all", False)) or str(data.get("host", "")).strip().upper() == "ALL"
+            raw_hosts = data.get("hosts")
             if all_hosts:
                 info = queue_poweroff(all_hosts=True)
+                self._send_json({"ok": True, **info})
+            elif isinstance(raw_hosts, list):
+                clean_hosts = [str(x) for x in raw_hosts if _sanitize_host(str(x or "")) != "UNKNOWN"]
+                if not clean_hosts:
+                    self._send_json({"ok": False, "error": "invalid_hosts"}, 400)
+                    return
+                info = queue_poweroff(hosts=clean_hosts)
                 self._send_json({"ok": True, **info})
             else:
                 host = _sanitize_host(data.get("host", ""))
@@ -935,12 +952,23 @@ class VigiaHandler(BaseHTTPRequestHandler):
             srv_ip = cfg.get("SERVER_IP", "")
             macs = load_macs()
             all_hosts = bool(data.get("all", False)) or str(data.get("host", "")).strip().upper() == "ALL"
+            raw_hosts = data.get("hosts")
             sent, missing = [], []
             if all_hosts:
                 prefix = cfg.get("HOST_PREFIX", "LAB-")
                 total = int(cfg.get("TOTAL_PCS", 25))
                 targets = [f"{prefix}{i:02d}".upper() for i in range(1, total + 1)]
                 for h in targets:
+                    m = macs.get(h, "")
+                    if m and send_wol_packet(m, srv_ip):
+                        sent.append(h)
+                    else:
+                        missing.append(h)
+            elif isinstance(raw_hosts, list):
+                for raw_h in raw_hosts:
+                    h = _sanitize_host(str(raw_h or ""))
+                    if h == "UNKNOWN":
+                        continue
                     m = macs.get(h, "")
                     if m and send_wol_packet(m, srv_ip):
                         sent.append(h)

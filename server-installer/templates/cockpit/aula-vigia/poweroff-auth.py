@@ -179,10 +179,15 @@ def verify_pam_password(username: str, password: str) -> bool:
         libpam.pam_end(handle, rc)
 
 
-def send_poweroff(target: str) -> dict:
+def send_poweroff(target: str | list[str]) -> dict:
     port = _load_api_port()
     url = f"http://127.0.0.1:{port}/api/poweroff"
-    payload = {"all": True} if target == "ALL" else {"host": target}
+    if isinstance(target, list):
+        payload = {"hosts": target}
+    elif target == "ALL":
+        payload = {"all": True}
+    else:
+        payload = {"host": target}
     headers = {"Content-Type": "application/json"}
     token = _load_token()
     if token:
@@ -202,12 +207,22 @@ def main() -> int:
         return _fail("Falta el destino de apagado", 2)
 
     raw_target = sys.argv[1].strip().upper()
-    if raw_target != "ALL":
-        target = re.sub(r"[^A-Za-z0-9._-]", "", raw_target).lstrip(".")
-        if not target:
-            return _fail("Nombre de equipo inválido", 2)
+    if raw_target == "ALL":
+        target: str | list[str] = "ALL"
+    elif "," in raw_target:
+        targets = []
+        for part in raw_target.split(","):
+            clean = re.sub(r"[^A-Za-z0-9._-]", "", part.strip()).lstrip(".")
+            if clean and clean not in targets:
+                targets.append(clean)
+        if not targets:
+            return _fail("Lista de equipos inválida", 2)
+        target = targets
     else:
-        target = "ALL"
+        clean = re.sub(r"[^A-Za-z0-9._-]", "", raw_target).lstrip(".")
+        if not clean:
+            return _fail("Nombre de equipo inválido", 2)
+        target = clean
 
     requested_user = sys.argv[2].strip() if len(sys.argv) >= 3 and sys.argv[2].strip() else ""
     username = requested_user or (os.environ.get("SUDO_USER") or "").strip() or "root"
